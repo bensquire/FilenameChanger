@@ -24,7 +24,7 @@ struct FunctionParametersView: View {
                 field("Find", text: $model.step.findText)
                 field("Replace with", text: $model.step.replaceText)
             case .wildcard:
-                field("Wildcard", text: $model.step.findText, prompt: "e.g. IMG*.JPG")
+                field("Wildcard", text: $model.step.findText, prompt: "e.g. IMG_*")
                 field("Replace with", text: $model.step.replaceText)
             case .regex:
                 field("Pattern", text: $model.step.findText, prompt: #"e.g. IMG_(\d+)"#)

@@ -58,14 +58,16 @@ enum TextMatching {
 
     // MARK: - Private
 
-    /// Translate `*` (any run) and `?` (one character) to a regex, escaping
-    /// every other metacharacter so it matches literally.
+    /// Translate `*` (any run) and `?` (one character, as a reader counts them:
+    /// `\X` takes an emoji or a letter with its accent whole, where `.` takes a
+    /// part of it) to a regex, escaping every other metacharacter so it matches
+    /// literally.
     private static func wildcardToRegex(_ pattern: String) -> String {
         var out = ""
         for ch in pattern {
             switch ch {
             case "*": out += ".*"
-            case "?": out += "."
+            case "?": out += #"\X"#
             default: out += NSRegularExpression.escapedPattern(for: String(ch))
             }
         }
@@ -96,12 +98,24 @@ enum TextMatching {
     ) -> String? {
         var options: NSRegularExpression.Options = []
         if ignoreCase { options.insert(.caseInsensitive) }
-        guard let regex = compiledRegex(pattern, options: options) else { return nil }
+        // An "é" typed is one character and one in a file's name may be two, an
+        // "e" and an accent, which a regex takes for something else. Composed,
+        // both are one.
+        let base = base.composed
+        guard let regex = compiledRegex(pattern.composed, options: options) else { return nil }
         let ns = base as NSString
         let full = NSRange(location: 0, length: ns.length)
         guard let match = regex.firstMatch(in: base, range: full) else { return nil }
         let replacement = regex.replacementString(for: match, in: base, offset: 0, template: template)
         return ns.replacingCharacters(in: match.range, with: replacement)
+    }
+}
+
+extension String {
+    /// With each letter and its accents as one character where there is one.
+    /// Plain ASCII, which most names are, is that already.
+    fileprivate var composed: String {
+        utf8.allSatisfy { $0 < 0x80 } ? self : precomposedStringWithCanonicalMapping
     }
 }
 
