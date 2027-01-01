@@ -376,7 +376,7 @@ public struct ContentView: View {
     private func statusText(_ plan: [PlannedRename], toRename: Int) -> some View {
         let issues = plan.count { $0.issue != nil }
         return HStack(spacing: 10) {
-            Text("\(model.items.count) files · \(toRename) to rename")
+            Text("^[\(model.items.count) file](inflect: true) · \(toRename) to rename")
                 .foregroundStyle(.secondary)
             if issues > 0 {
                 Label("\(issues)", systemImage: "exclamationmark.triangle.fill")

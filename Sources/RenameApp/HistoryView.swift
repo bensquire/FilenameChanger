@@ -46,7 +46,7 @@ struct HistoryView: View {
                         } label: {
                             HStack {
                                 Text(entry.date, format: .dateTime)
-                                Text("· \(entry.rows.count) files")
+                                Text("· ^[\(entry.rows.count) file](inflect: true)")
                                     .foregroundStyle(.secondary)
                             }
                         }
