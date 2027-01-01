@@ -43,6 +43,31 @@ struct CleanUpTests {
         #expect(result == "abcd.txt")
     }
 
+    @Test(
+        "an unsafe character leaves no gap behind it",
+        arguments: [
+            ("Report : final", "Report final"), ("What ?", "What"), ("a\tb", "a b"), ("x / y", "x y"),
+        ])
+    func removedCharacterLeavesNoGap(name: String, expected: String) {
+        // The base alone, since a file's name can't hold a "/".
+        let config = CleanUpConfig(collapseWhitespace: true, replaceSpaces: false, removeIllegal: true)
+        let context = ItemContext(index: 0, metadata: FileMetadata(), options: RenameOptions())
+        #expect(RenameFunction.cleanUp(config).proposedBaseName(for: name, context: context) == expected)
+    }
+
+    @Test("with the settings it starts with, an unsafe character becomes one underscore at most")
+    func defaultsLeaveOneUnderscore() {
+        let result = proposedName(
+            "Report : final.pdf", .cleanUp(CleanUpConfig()), options: RenameOptions(hideExtension: true))
+        #expect(result == "Report_final.pdf")
+    }
+
+    @Test("an unsafe character chosen in place of a space is removed too")
+    func unsafeReplacementRemoved() {
+        let result = proposedName("a b.txt", .cleanUp(CleanUpConfig(spaceReplacement: ":")))
+        #expect(result == "ab.txt")
+    }
+
     @Test("a name that is already clean is left unchanged")
     func noChangeSkips() {
         let result = proposedName("already_clean.txt", .cleanUp(CleanUpConfig()))
