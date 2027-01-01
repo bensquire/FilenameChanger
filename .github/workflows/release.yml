@@ -2,6 +2,8 @@ name: Release
 
 # Cuts a signed + notarized DMG and publishes it as a GitHub Release.
 # Trigger: push a tag matching `v*` (e.g. `git tag v0.1.0 && git push --tags`).
+# Run by hand, it must be given a tag too ("Use workflow from" ▸ Tags): the
+# release is published under the name of whatever it runs on.
 #
 # Required repository secrets (same set as PaperDrop/PaperPress):
 #   SIGNING_CERTIFICATE_P12_BASE64  Developer ID Application cert, p12, base64
@@ -15,10 +17,6 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version (without leading v). Defaults to current tag."
-        required: false
 
 permissions:
   contents: write
@@ -44,14 +42,17 @@ jobs:
         with:
           xcode-version: "27.1"
 
+      # Only a version tag gets past here, so the steps below can put the
+      # version in a command: it holds nothing but digits, letters, "." and "-".
       - name: Resolve version
         id: ver
         run: |
-          if [[ -n "${{ inputs.version }}" ]]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != tag \
+              || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Releases are cut from a version tag such as v0.1.1, not from \"$GITHUB_REF_NAME\"."
+            exit 1
           fi
+          VERSION="${GITHUB_REF_NAME#v}"
           NUMERIC_VERSION="${VERSION%%-*}"
           IS_PRERELEASE=false
           [[ "$VERSION" == *-* ]] && IS_PRERELEASE=true
