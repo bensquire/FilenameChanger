@@ -71,7 +71,9 @@ public struct HistoryEntry: Identifiable, Codable, Sendable, Equatable {
 }
 
 /// Reads and writes presets and history as JSON under Application Support.
-/// Dependency-free and injectable: tests point it at a temp directory.
+/// Dependency-free and injectable: tests point it at a temp directory. What
+/// can't be read is kept as a `.bak` file beside it, since the next save writes
+/// over the original.
 public struct PersistenceStore: Sendable {
     private let directory: URL
 
@@ -87,27 +89,48 @@ public struct PersistenceStore: Sendable {
     private var presetsURL: URL { directory.appending(component: "presets.json") }
     private var historyURL: URL { directory.appending(component: "history.json") }
 
-    public func loadPresets() -> [Preset] { load([Preset].self, from: presetsURL) ?? [] }
-    public func savePresets(_ presets: [Preset]) { save(presets, to: presetsURL) }
-    public func loadHistory() -> [HistoryEntry] { load([HistoryEntry].self, from: historyURL) ?? [] }
-    public func saveHistory(_ history: [HistoryEntry]) { save(history, to: historyURL) }
+    public func loadPresets() -> [Preset] { load(from: presetsURL) }
+    public func savePresets(_ presets: [Preset]) throws { try save(presets, to: presetsURL) }
+    public func loadHistory() -> [HistoryEntry] { load(from: historyURL) }
+    public func saveHistory(_ history: [HistoryEntry]) throws { try save(history, to: historyURL) }
 
-    private func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }  // no file: nothing to load
-        if let value = try? JSONDecoder().decode(type, from: data) { return value }
-        // The file exists but won't decode — corrupt, or an older/newer schema.
-        // Move it aside to a `.bak` rather than let the next save overwrite it,
-        // so the user's presets/history are recoverable instead of silently lost.
-        let backup = url.appendingPathExtension("bak")
-        try? FileManager.default.removeItem(at: backup)  // replace any previous backup
-        try? FileManager.default.moveItem(at: url, to: backup)
-        return nil
+    private func load<Entry: Decodable>(from url: URL) -> [Entry] {
+        let entries: [Readable<Entry>]
+        do {
+            entries = try JSONDecoder().decode([Readable<Entry>].self, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        } catch {
+            // Corrupt, or not ours to read: nothing of it can be used.
+            replaceBackup(of: url, by: FileManager.default.moveItem)
+            return []
+        }
+        let readable = entries.compactMap(\.value)
+        if readable.count < entries.count {
+            replaceBackup(of: url, by: FileManager.default.copyItem)
+        }
+        return readable
     }
 
-    private func save<T: Encodable>(_ value: T, to url: URL) {
+    private func replaceBackup(of url: URL, by transfer: (URL, URL) throws -> Void) {
+        let backup = url.appendingPathExtension("bak")
+        try? FileManager.default.removeItem(at: backup)
+        try? transfer(url, backup)
+    }
+
+    private func save<T: Encodable>(_ value: T, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(value) else { return }
-        try? data.write(to: url, options: .atomic)
+        try encoder.encode(value).write(to: url, options: .atomic)
+    }
+}
+
+/// One entry of a saved list, nil when it can't be read: a function this
+/// version doesn't have, say. The entries beside it are still good.
+private struct Readable<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }
