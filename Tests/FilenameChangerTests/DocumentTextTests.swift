@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import PDFKit
 import Testing
 import UniformTypeIdentifiers
 
@@ -58,6 +59,40 @@ struct DocumentTextTests {
     }
 
     @Test(
+        "a scan stored on its side, upside down or off the page's corner is read from its top",
+        .disabled(if: visionCantRunHere, "Vision OCR fails on GitHub's virtual machines"),
+        arguments: [
+            (turned: 0, corner: CGPoint(x: 300, y: 500)), (turned: 90, corner: .zero),
+            (turned: 180, corner: .zero), (turned: 270, corner: CGPoint(x: -40, y: 90)),
+        ])
+    func turnedScan(turned: Int, corner: CGPoint) async throws {
+        // Arrange: the picture is stored turned, with a note to turn it back.
+        let url = sandbox.url("scan.pdf")
+        let image = try #require(Self.textImage())
+        let isOnItsSide = turned % 180 != 0
+        let stored = CGRect(
+            origin: corner,
+            size: isOnItsSide
+                ? CGSize(width: Self.page.height, height: Self.page.width) : Self.page.size)
+        try writePDF(to: url, page: stored) { context in
+            context.translateBy(x: stored.midX, y: stored.midY)
+            context.rotate(by: CGFloat(turned) * .pi / 180)
+            context.draw(image, in: Self.page.offsetBy(dx: -Self.page.midX, dy: -Self.page.midY))
+        }
+        let document = try #require(PDFDocument(url: url))
+        document.page(at: 0)?.rotation = turned
+        let scan = sandbox.url("turned.pdf")
+        try #require(document.write(to: scan))
+
+        // Act
+        let text = try await DocumentText.extract(from: scan)
+
+        // Assert: the sender, at the very top, as well as the title.
+        #expect(text.contains("ACME ENERGY"))
+        #expect(text.contains("Electricity Bill"))
+    }
+
+    @Test(
         "a photo of a document is read by OCR",
         .disabled(if: visionCantRunHere, "Vision OCR fails on GitHub's virtual machines"))
     func imageOCR() async throws {
@@ -85,8 +120,10 @@ struct DocumentTextTests {
 
     // MARK: - Fixtures
 
-    private func writePDF(to url: URL, _ drawPage: (CGContext) -> Void) throws {
-        var box = Self.page
+    private func writePDF(
+        to url: URL, page: CGRect = Self.page, _ drawPage: (CGContext) -> Void
+    ) throws {
+        var box = page
         let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
         context.beginPDFPage(nil)
         drawPage(context)

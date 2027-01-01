@@ -83,21 +83,26 @@ public enum DocumentText {
 
     /// Draw a page at twice its point size — enough detail for OCR on a
     /// typical scan — but never past `maxPixels` on its longer side, so a
-    /// poster-sized page can't make a gigabyte bitmap.
+    /// poster-sized page can't make a gigabyte bitmap. `draw` turns the page
+    /// the way it reads and puts its corner at the origin itself, but `bounds`
+    /// are of the page as stored, so a scan stored on its side needs the two
+    /// sides swapped: without that its top was off the bitmap, title and all.
+    /// /documentation/pdfkit/pdfpage/bounds(for:)
     private static func render(_ page: PDFPage) -> CGImage? {
-        let bounds = page.bounds(for: .mediaBox)
+        let stored = page.bounds(for: .mediaBox).size
+        let isOnItsSide = page.rotation % 180 != 0
+        let size = isOnItsSide ? CGSize(width: stored.height, height: stored.width) : stored
         let maxPixels: CGFloat = 4_000
-        let scale = min(2, maxPixels / max(bounds.width, bounds.height, 1))
+        let scale = min(2, maxPixels / max(size.width, size.height, 1))
         guard
             let context = CGContext(
-                data: nil, width: Int(bounds.width * scale), height: Int(bounds.height * scale),
+                data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { return nil }
         context.setFillColor(.white)
         context.fill(CGRect(x: 0, y: 0, width: CGFloat(context.width), height: CGFloat(context.height)))
         context.scaleBy(x: scale, y: scale)
-        context.translateBy(x: -bounds.minX, y: -bounds.minY)
         page.draw(with: .mediaBox, to: context)
         return context.makeImage()
     }
