@@ -446,8 +446,8 @@ private struct SummarizedMetadataProvider: FileMetadataProvider {
         return metadata
     }
 
-    func fileExists(at url: URL) -> Bool {
-        base.fileExists(at: url)
+    func fileExists(atPath path: String) -> Bool {
+        base.fileExists(atPath: path)
     }
 }
 

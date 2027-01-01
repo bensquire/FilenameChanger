@@ -14,9 +14,9 @@ public struct SystemFileMetadataProvider: FileMetadataProvider {
             exifDate: exifDate(for: url))
     }
 
-    public func fileExists(at url: URL) -> Bool {
+    public func fileExists(atPath path: String) -> Bool {
         // The shared manager is documented thread-safe for these queries.
-        FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+        FileManager.default.fileExists(atPath: path)
     }
 
     private func exifDate(for url: URL) -> Date? {
