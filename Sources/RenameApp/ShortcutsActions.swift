@@ -128,23 +128,42 @@ public struct OpenInFilenameChangerIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        model.add(urls: FileAdder.expandForDrop(files.compactMap(\.originalFileURL)))
+        model.add(urls: FileAdder.expandForDrop(try files.locations()))
         return .result()
     }
 }
 
 extension AppModel {
     /// Rename the files Shortcuts handed over, holding their access open for
-    /// the whole batch, and hand back where each one is now.
-    fileprivate func rename(
+    /// the whole batch, and hand back where each one is now. One that isn't a
+    /// file on this Mac comes back as it was.
+    func rename(
         _ files: [IntentFile], steps: [RenameFunction], options: RenameOptions
     ) async throws -> [IntentFile] {
+        let locations = try files.locations()
         // Files shared from elsewhere are reached through security scope, on the
         // URL as it was handed over. /documentation/appintents/intentfile/fileurl
         let accessing = files.compactMap(\.fileURL).filter { $0.startAccessingSecurityScopedResource() }
         defer { accessing.forEach { $0.stopAccessingSecurityScopedResource() } }
-        let outcome = try await rename(files.compactMap(\.originalFileURL), steps: steps, options: options)
-        return outcome.files.map { IntentFile(fileURL: $0) }
+        var renamed = try await rename(locations, steps: steps, options: options).files.makeIterator()
+        return files.map { file in
+            guard file.originalFileURL != nil, let url = renamed.next() else { return file }
+            return IntentFile(fileURL: url)
+        }
+    }
+}
+
+extension [IntentFile] {
+    /// Where the files are on disk, leaving out any that are only data: text or
+    /// a picture an earlier action made, which has no name to change. Throws
+    /// when that is all of them, since doing nothing would look like success.
+    func locations() throws -> [URL] {
+        let urls = compactMap(\.originalFileURL)
+        guard !urls.isEmpty || isEmpty else {
+            throw OutsideRenameError(
+                "These aren’t files on this Mac yet. Save them first, with Save File, then rename them.")
+        }
+        return urls
     }
 }
 

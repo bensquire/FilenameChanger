@@ -297,7 +297,14 @@ public final class AppModel {
     public func rename(_ urls: [URL], steps: [RenameFunction], options: RenameOptions) async throws
         -> OutsideRename
     {
-        let items = urls.map(item(at:))
+        // A shortcut can hand the same file over twice; it is renamed once.
+        var rows: [String: FileItem] = [:]
+        var items: [FileItem] = []
+        for url in urls where rows[Self.identityKey(url)] == nil {
+            let item = item(at: url)
+            rows[Self.identityKey(url)] = item
+            items.append(item)
+        }
         var documents: [URL: DocumentSummary] = [:]
         var skipped: [String] = []
         if steps.contains(where: \.readsDocument) {
@@ -320,7 +327,8 @@ public final class AppModel {
                 "Nothing was renamed. " + outcome.failures.joined(separator: " "))
         }
         let trail = MoveTrail(outcome.moves)
-        return OutsideRename(files: items.map { trail.location(of: $0.url) }, skipped: skipped)
+        let files = urls.map { trail.location(of: rows[Self.identityKey($0)]?.url ?? $0) }
+        return OutsideRename(files: files, skipped: skipped)
     }
 
     /// Read `items` for Smart Name through a queue of their own, the same as
