@@ -156,7 +156,7 @@ extension URL {
     /// target built from its name ("Foo.app") are the same path. The older
     /// `path` dropped it; its replacement keeps it.
     /// /documentation/foundation/url/path(percentencoded:)
-    var filePath: String {
+    public var filePath: String {
         let path = path(percentEncoded: false)
         return path != "/" && path.hasSuffix("/") ? String(path.dropLast()) : path
     }

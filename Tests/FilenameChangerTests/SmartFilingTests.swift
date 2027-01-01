@@ -153,6 +153,84 @@ struct SmartFilingOnDiskTests {
         #expect(!sandbox.exists("Acme") && !sandbox.exists("Bolt"))
     }
 
+    /// A file called "Acme" that Smart Name renames to "Old Acme", and a scan
+    /// that it files into a new folder called "Acme".
+    private let nameBecomesFolder = [
+        "Acme": DocumentSummary(title: "Old Acme"),
+        "scan.pdf": DocumentSummary(title: "Bill", from: "Acme"),
+    ]
+
+    @Test("a folder made where a file used to be is taken away again before the file comes home")
+    func folderTakesVacatedName() async throws {
+        // Arrange
+        let sandbox = try Sandbox()
+        sandbox.file("Acme", contents: "the file")
+        sandbox.file("scan.pdf", contents: "the bill")
+        let model = makeModel(in: sandbox, nameBecomesFolder)
+        model.step.smartTemplate = "{from}/{title}"
+        model.add(urls: sandbox.urls(["scan.pdf", "Acme"]))
+        await model.analysis.waitUntilIdle()
+        let undo = UndoManager()
+
+        // Act / Assert
+        model.performRename(undoManager: undo)
+        #expect(sandbox.contents(of: "Old Acme") == "the file")
+        #expect(sandbox.contents(of: "Acme/Bill.pdf") == "the bill")
+
+        undo.undo()
+        #expect(model.renameFailures.isEmpty)
+        #expect(sandbox.contents(of: "Acme") == "the file")
+        #expect(sandbox.contents(of: "scan.pdf") == "the bill")
+    }
+
+    @Test("a failed batch takes its folder away before putting back the file whose name it took")
+    func rollbackAcrossFolder() async throws {
+        // Arrange: the last of the three moves fails.
+        let sandbox = try Sandbox(["scan.pdf", "z.pdf"])
+        sandbox.file("Acme", contents: "the file")
+        var moves = 0
+        let model = makeTestModel(
+            provider: SystemFileMetadataProvider(),
+            summarizer: FakeSummarizer(
+                summaries: nameBecomesFolder.merging(["z.pdf": DocumentSummary(title: "Zed")]) { $1 }),
+            storeIn: sandbox.url("store"),
+            moveItem: { from, to in
+                moves += 1
+                if moves == 3 { throw CocoaError(.fileWriteUnknown) }
+                try FileManager.default.moveItem(at: from, to: to)
+            })
+        model.step.kind = .smartName
+        model.step.smartTemplate = "{from}/{title}"
+        model.add(urls: sandbox.urls(["Acme", "scan.pdf", "z.pdf"]))
+        await model.analysis.waitUntilIdle()
+
+        // Act
+        model.performRename(undoManager: nil)
+
+        // Assert: one failure, and nothing left somewhere else.
+        #expect(model.renameFailures.count == 1)
+        #expect(sandbox.contents(of: "Acme") == "the file")
+        #expect(sandbox.exists("scan.pdf"))
+        #expect(!sandbox.exists("Old Acme"))
+    }
+
+    @Test("a folder a rename made stays on undo when something has been put in it")
+    func folderInUseIsKept() async throws {
+        let sandbox = try Sandbox(["scan.pdf"])
+        let model = makeModel(in: sandbox, nameBecomesFolder)
+        model.step.smartTemplate = "{from}/{title}"
+        model.add(urls: [sandbox.url("scan.pdf")])
+        await model.analysis.waitUntilIdle()
+        let undo = UndoManager()
+        model.performRename(undoManager: undo)
+        sandbox.file("Acme/mine.txt", contents: "MINE")
+
+        undo.undo()
+
+        #expect(sandbox.exists("scan.pdf"))
+        #expect(sandbox.contents(of: "Acme/mine.txt") == "MINE")
+    }
+
     @Test("a corrected row is named from the correction, and a failed one can be named by hand")
     func correctionNamesTheRow() async throws {
         let sandbox = try Sandbox(["scan.pdf", "archive.zip"])

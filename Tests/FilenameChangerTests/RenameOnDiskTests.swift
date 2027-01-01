@@ -257,4 +257,50 @@ struct RenameOnDiskTests {
         #expect(model.items.map(\.originalName) == ["x-a.txt", "b.txt"])
         #expect(model.history.isEmpty)
     }
+
+    @Test(
+        "a folder and a file inside it are renamed together, and undone together",
+        arguments: [["Trip", "Trip/a.txt", "Trip/b.txt"], ["Trip/a.txt", "Trip/b.txt", "Trip"]])
+    func folderAndContents(order: [String]) throws {
+        // Arrange: b.txt is listed but unticked, so only its folder moves it.
+        let sandbox = try Sandbox()
+        sandbox.file("Trip/a.txt", contents: "A")
+        sandbox.file("Trip/b.txt", contents: "B")
+        let model = makeModel(in: sandbox)
+        model.add(urls: sandbox.urls(order))
+        let unticked = try #require(model.items.first { $0.originalName == "b.txt" })
+        model.setEnabled(false, for: unticked.id)
+        model.step.kind = .prepend
+        model.step.prependText = "x-"
+        let undo = UndoManager()
+
+        // Act / Assert: renamed, with every row pointing at its file…
+        model.performRename(undoManager: undo)
+        #expect(model.renameFailures.isEmpty)
+        #expect(sandbox.contents(of: "x-Trip/x-a.txt") == "A")
+        #expect(sandbox.contents(of: "x-Trip/b.txt") == "B")
+        #expect(!sandbox.exists("Trip"), "no empty folder is left under the old name")
+        #expect(
+            model.items.allSatisfy { FileManager.default.fileExists(atPath: $0.url.filePath) })
+
+        // …and put back.
+        undo.undo()
+        #expect(sandbox.contents(of: "Trip/a.txt") == "A")
+        #expect(!sandbox.exists("x-Trip"))
+        #expect(Set(model.items.map(\.url.filePath)) == Set(sandbox.urls(order).map(\.filePath)))
+    }
+
+    @Test("a file whose folder has gone just fails: no folder is made for it")
+    func vanishedFolderIsNotRemade() throws {
+        let sandbox = try Sandbox(["Trip/a.txt"])
+        let model = makeModel(in: sandbox)
+        model.add(urls: [sandbox.url("Trip/a.txt")])
+        model.step.prependText = "x-"
+        try FileManager.default.removeItem(at: sandbox.url("Trip"))
+
+        model.performRename(undoManager: nil)
+
+        #expect(!model.renameFailures.isEmpty)
+        #expect(!sandbox.exists("Trip"))
+    }
 }
