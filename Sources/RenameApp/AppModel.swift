@@ -449,6 +449,10 @@ private struct SummarizedMetadataProvider: FileMetadataProvider {
     func fileExists(atPath path: String) -> Bool {
         base.fileExists(atPath: path)
     }
+
+    func isFolder(atPath path: String) -> Bool {
+        base.isFolder(atPath: path)
+    }
 }
 
 /// Why a rename from Shortcuts didn't happen, in words for the person.

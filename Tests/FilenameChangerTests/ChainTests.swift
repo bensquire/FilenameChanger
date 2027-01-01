@@ -127,6 +127,8 @@ private final class CountingProvider: FileMetadataProvider, @unchecked Sendable 
     }
 
     func fileExists(atPath path: String) -> Bool { false }
+
+    func isFolder(atPath path: String) -> Bool { false }
 }
 
 @MainActor

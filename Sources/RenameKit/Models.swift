@@ -112,6 +112,9 @@ public protocol FileMetadataProvider: Sendable {
     /// files outside the batch). A path, not a URL: it is asked for every row
     /// on every keystroke.
     func fileExists(atPath path: String) -> Bool
+    /// True for a folder, or a link to one; false for a package (`.app`,
+    /// `.rtfd`…), which is a folder on disk but one item to the user.
+    func isFolder(atPath path: String) -> Bool
 }
 
 /// Why a row cannot be renamed — the original's "grey rows". An `Error` too, for
@@ -125,6 +128,11 @@ public enum RenameIssue: Error, Equatable {
     /// aren't being made, or names a folder that can't be one ("", ".", "..",
     /// or hidden).
     case invalidName
+    /// The proposed name, or a folder in it, is longer than the disk allows.
+    case tooLong
+    /// The proposed name starts with a dot and the file's own doesn't, so the
+    /// file would vanish from Finder.
+    case hidden
 }
 
 /// One row of the engine's output: the name a file would take, whether it

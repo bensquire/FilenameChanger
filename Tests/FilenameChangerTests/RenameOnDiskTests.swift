@@ -290,6 +290,53 @@ struct RenameOnDiskTests {
         #expect(Set(model.items.map(\.url.filePath)) == Set(sandbox.urls(order).map(\.filePath)))
     }
 
+    @Test("a name too long for the disk is left out, and the rest of the batch goes ahead")
+    func tooLongNameIsSkipped() throws {
+        // Arrange: "2026-10-27 " takes the long name to 260 characters.
+        let long = String(repeating: "n", count: 245) + ".txt"
+        let sandbox = try Sandbox(["a.txt", long])
+        let model = makeModel(in: sandbox)
+        model.add(urls: sandbox.urls([long, "a.txt"]))
+        model.step.prependText = "2026-10-27 "
+
+        // Act
+        model.performRename(undoManager: nil)
+
+        // Assert
+        #expect(model.renameFailures.isEmpty)
+        #expect(sandbox.exists("2026-10-27 a.txt"))
+        #expect(sandbox.exists(long))
+    }
+
+    @Test(
+        "the longest name the plan allows is the longest the disk takes",
+        arguments: [("n", 255), ("é", 127), ("😀", 127)])
+    func longestNameOnDisk(character: String, most: Int) throws {
+        let sandbox = try Sandbox(["a"])
+        let longest = sandbox.url(String(repeating: character, count: most))
+
+        #expect(throws: (any Error).self) {
+            try FileMover.moveExclusively(
+                from: sandbox.url("a"), to: sandbox.url(String(repeating: character, count: most + 1)))
+        }
+        try FileMover.moveExclusively(from: sandbox.url("a"), to: longest)
+        #expect(FileManager.default.fileExists(atPath: longest.filePath))
+    }
+
+    @Test("a link whose target has gone still has its name, so a rename onto it is flagged")
+    func brokenLinkIsInTheWay() throws {
+        let sandbox = try Sandbox(["draft.txt"])
+        try FileManager.default.createSymbolicLink(
+            atPath: sandbox.url("report.txt").filePath, withDestinationPath: "/nowhere")
+        let model = makeModel(in: sandbox)
+        model.add(urls: [sandbox.url("draft.txt")])
+        model.step.kind = .replaceFirst
+        model.step.findText = "draft"
+        model.step.replaceText = "report"
+
+        #expect(model.plan.first?.issue == .collision)
+    }
+
     @Test("a file whose folder has gone just fails: no folder is made for it")
     func vanishedFolderIsNotRemade() throws {
         let sandbox = try Sandbox(["Trip/a.txt"])

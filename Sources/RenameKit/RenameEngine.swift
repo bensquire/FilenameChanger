@@ -56,7 +56,7 @@ public enum RenameEngine {
             guard let proposal = chainedName(item.originalName, steps: steps, context: context),
                 proposal.path != item.originalName
             else { continue }
-            drafts[row].propose(proposal.path, issue: proposal.isValid ? nil : .invalidName)
+            drafts[row].propose(proposal.path, issue: proposal.issue(renaming: item.originalName))
         }
 
         // Pass two: what stands in each name's way.
@@ -126,6 +126,13 @@ public enum RenameEngine {
         /// though a case-insensitive disk has a file there: this one.
         var isSameFile: Bool { destinationKey == sourceKey }
 
+        /// The folders the name files the file into, outermost first.
+        var folderPaths: [String] {
+            guard let name, name.contains("/") else { return [] }
+            let folders = name.split(separator: "/").dropLast()
+            return folders.indices.map { item.path(renamedTo: folders[...$0].joined(separator: "/")) }
+        }
+
         var row: PlannedRename {
             PlannedRename(
                 id: item.id, url: item.url, originalName: item.originalName, isEnabled: item.isEnabled,
@@ -137,11 +144,12 @@ public enum RenameEngine {
     /// Flag the rows that want one name between them, then those whose name is
     /// held by a file that won't be moving away.
     private static func flagCollisions(in drafts: inout [Draft], provider: FileMetadataProvider) {
+        let folders = neededFolders(drafts)
         var wanting: [String: [Int]] = [:]
         for row in drafts.indices where drafts[row].isMover {
             wanting[drafts[row].destinationKey, default: []].append(row)
         }
-        for rows in wanting.values where rows.count > 1 {
+        for (key, rows) in wanting where rows.count > 1 || folders.contains(key) {
             for row in rows { drafts[row].issue = .duplicateResult }
         }
 
@@ -157,10 +165,13 @@ public enum RenameEngine {
         var waiting: [String: [Int]] = [:]
         var blocked: [Int] = []
         for row in drafts.indices where drafts[row].isMover && !drafts[row].isSameFile {
-            guard provider.fileExists(atPath: drafts[row].path) else { continue }
-            let key = drafts[row].destinationKey
-            if vacating.contains(key) {
-                waiting[key, default: []].append(row)
+            var inTheWay = fileWhereFolderGoes(drafts[row], provider: provider)
+            if inTheWay == nil, provider.fileExists(atPath: drafts[row].path) {
+                inTheWay = drafts[row].destinationKey
+            }
+            guard let inTheWay else { continue }
+            if vacating.contains(inTheWay) {
+                waiting[inTheWay, default: []].append(row)
             } else {
                 blocked.append(row)
             }
@@ -176,7 +187,7 @@ public enum RenameEngine {
     /// moving counts as in the way too, rather than being numbered around.
     private static func makeUnique(_ drafts: inout [Draft], provider: FileMetadataProvider) {
         let sources = Set(drafts.lazy.filter(\.item.isEnabled).map(\.sourceKey))
-        var taken: Set<String> = []
+        var taken = neededFolders(drafts)
         // The last number given to each name, where the next row wanting it
         // starts: 2,000 files wanting one name plan in 20 ms, where counting
         // from 1 for each took 4.8 s (release build).
@@ -192,6 +203,10 @@ public enum RenameEngine {
                             && !provider.fileExists(atPath: draft.path))
                 if isFree { taken.insert(draft.destinationKey) }
                 return isFree
+            }
+            if fileWhereFolderGoes(drafts[row], provider: provider) != nil {
+                drafts[row].issue = .collision  // a number on the file's name wouldn't help
+                continue
             }
             guard let name = drafts[row].name, !take(name) else { continue }
             let (base, ext) = split(name, hideExtension: true)
@@ -212,6 +227,22 @@ public enum RenameEngine {
             while !take(numbered(number)) { number += 1 }
             lastNumber[key] = number
         }
+        // A number can take a name that only just fitted past the limit.
+        for row in drafts.indices where drafts[row].isMover {
+            if let name = drafts[row].name, isTooLong(name) { drafts[row].issue = .tooLong }
+        }
+    }
+
+    /// The folders the rows are filed into, as keys: a name no file can take.
+    private static func neededFolders(_ drafts: [Draft]) -> Set<String> {
+        Set(drafts.lazy.filter(\.isMover).flatMap(\.folderPaths).map(\.caseFolded))
+    }
+
+    /// The key of a file that is where this row needs a folder, if one is.
+    private static func fileWhereFolderGoes(_ draft: Draft, provider: FileMetadataProvider) -> String? {
+        draft.folderPaths.first {
+            provider.fileExists(atPath: $0) && !provider.isFolder(atPath: $0)
+        }?.caseFolded
     }
 
     // MARK: - Helpers
@@ -225,15 +256,16 @@ public enum RenameEngine {
         /// The name relative to the file's folder: "Acme Energy/Bill.pdf".
         var path: String { (folders + [name]).joined(separator: "/") }
 
-        /// The name passes `validate`, and each folder is a proper name too —
-        /// not empty (a leading "/" would be the disk's root), "." or "..", or
-        /// hidden. Under a folder, a hidden file ("Bills/.pdf") is refused too.
-        var isValid: Bool {
-            guard validate(name) == nil else { return false }
-            return folders.allSatisfy { folder in
-                !folder.trimmingCharacters(in: .whitespaces).isEmpty && folder != ".."
-                    && !folder.hasPrefix(".")
-            } && (folders.isEmpty || !name.hasPrefix("."))
+        /// What is wrong with it as a name for the file called `original`. Each
+        /// folder must be a proper name too — not empty (a leading "/" would be
+        /// the disk's root), "." or "..", or hidden. A name that starts with a
+        /// dot is only for a file that has one already: made by a batch it is
+        /// an accident (a title that starts ".NET", "IMG" taken off
+        /// "IMG.holiday.jpg"), and the file seems to vanish.
+        func issue(renaming original: String) -> RenameIssue? {
+            if let issue = validate(name) ?? folders.lazy.compactMap(validate).first { return issue }
+            if folders.contains(where: { $0.hasPrefix(".") }) { return .invalidName }
+            return name.hasPrefix(".") && !original.hasPrefix(".") ? .hidden : nil
         }
     }
 
@@ -274,9 +306,27 @@ public enum RenameEngine {
 
     private static func validate(_ name: String) -> RenameIssue? {
         // Empty or only spaces, the current/parent directory, or a path
-        // separator: not a renamable file name.
+        // separator: not a renamable file name. A NUL would end it early.
         let blank = name.trimmingCharacters(in: .whitespaces).isEmpty
-        return blank || name == "." || name == ".." || name.contains("/") ? .invalidName : nil
+        if blank || name == "." || name == ".." || name.utf8.contains(where: { $0 == 0x2F || $0 == 0 }) {
+            return .invalidName
+        }
+        return isTooLong(name) ? .tooLong : nil
+    }
+
+    /// The most a name can hold, in UTF-16 units with accents taken apart from
+    /// their letters, as the disk counts: on APFS, 255 letters, 127 "é" or 127
+    /// emoji (measured, macOS 27.0.1).
+    private static let longestName = 255
+
+    /// Whether the name, or any folder in front of it, is over the limit.
+    private static func isTooLong(_ name: String) -> Bool {
+        // Taken apart, a character is never more than 1.5 units for each byte
+        // of UTF-8, so most names are cleared without taking them apart.
+        guard name.utf8.count > longestName * 2 / 3 else { return false }
+        return name.split(separator: "/").contains {
+            $0.decomposedStringWithCanonicalMapping.utf16.count > longestName
+        }
     }
 
     private static func split(_ name: String, hideExtension: Bool) -> (base: String, ext: String) {
