@@ -43,6 +43,10 @@ public final class AppModel {
     public var presets: [Preset] = []
     public var history: [HistoryEntry] = []
 
+    /// Why presets or history couldn't be written, for the alert; nil when all
+    /// is well.
+    public var saveFailure: String?
+
     private let provider: FileMetadataProvider
     /// Smart Name's reader, for renames from Shortcuts; the window reads
     /// through `analysis`.
@@ -440,7 +444,7 @@ public final class AppModel {
     public func saveCurrentAsPreset(named name: String) {
         presets.removeAll { $0.name == name }
         presets.append(Preset(name: name, steps: functions, options: options))
-        store.savePresets(presets)
+        save { try store.savePresets(presets) }
     }
 
     public func apply(_ preset: Preset) {
@@ -452,7 +456,13 @@ public final class AppModel {
 
     public func deletePreset(named name: String) {
         presets.removeAll { $0.name == name }
-        store.savePresets(presets)
+        save { try store.savePresets(presets) }
+    }
+
+    /// Write presets or history, and say why if they couldn't be: what is on
+    /// screen looks saved either way, and would be gone at the next launch.
+    private func save(_ write: () throws -> Void) {
+        do { try write() } catch { saveFailure = error.localizedDescription }
     }
 
     // MARK: - History
@@ -460,12 +470,12 @@ public final class AppModel {
     private func recordHistory(_ rows: [HistoryEntry.Row]) {
         history.insert(HistoryEntry(date: Date(), rows: rows), at: 0)
         if history.count > 50 { history = Array(history.prefix(50)) }
-        store.saveHistory(history)
+        save { try store.saveHistory(history) }
     }
 
     public func clearHistory() {
         history.removeAll()
-        store.saveHistory(history)
+        save { try store.saveHistory(history) }
     }
 }
 

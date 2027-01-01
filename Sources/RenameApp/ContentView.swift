@@ -63,6 +63,11 @@ public struct ContentView: View {
         } message: {
             Text(model.renameFailures.joined(separator: "\n"))
         }
+        .alert("Couldn’t save your presets or history", isPresented: saveAlertShown) {
+            Button("OK", role: .cancel) { model.saveFailure = nil }
+        } message: {
+            Text("\(model.saveFailure ?? "") What you see will last until you quit FilenameChanger.")
+        }
     }
 
     // MARK: - Table
@@ -219,6 +224,10 @@ public struct ContentView: View {
 
     private var failureAlertShown: Binding<Bool> {
         Binding(get: { !model.renameFailures.isEmpty }, set: { if !$0 { model.renameFailures = [] } })
+    }
+
+    private var saveAlertShown: Binding<Bool> {
+        Binding(get: { model.saveFailure != nil }, set: { if !$0 { model.saveFailure = nil } })
     }
 
     private func togglePreview(_ plan: [PlannedRename]) {
