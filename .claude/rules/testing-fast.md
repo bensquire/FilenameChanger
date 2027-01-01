@@ -11,8 +11,8 @@ paths: ["Tests/**/*.swift"]
 **Impact: MEDIUM**
 
 A test is first for what it proves, then as cheap as that allows — never the
-other way round. The suite is fast: 103 tests in 12 suites ran in 0.07 s on 25
-October 2026, and `make test` took 1.5 to 1.9 s wall clock with the build warm
+other way round. The suite is fast: 230 tests in 26 suites ran in 0.34 s on 1
+January 2027, and `make test` took 1.7 to 2.1 s wall clock with the build warm
 (about 21 s from clean, most of it compiling). It is a debug build; nothing in
 it needs optimising. Speed is bought by not paying for what the test does not
 need. The function and engine tests never touch the disk: `FakeMetadataProvider`
@@ -22,7 +22,7 @@ disk create files (`RenameOnDiskTests`, `FileAdderTests`, `PersistenceTests`,
 
 Speed is never bought by making the test see less. A test of a rename on disk
 uses the real `SystemFileMetadataProvider` and the real
-`FileManager.moveItem`, because only the real volume shows what matters: that
+`FileMover.moveExclusively`, because only the real volume shows what matters: that
 a case-only rename on a case-insensitive volume works, that a move never
 overwrites, that a swap leaves no temporary file behind. Those files hold
 distinctive bytes, so the test proves the content moved with the name. A fake

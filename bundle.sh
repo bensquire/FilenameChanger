@@ -2,13 +2,13 @@
 # Build FilenameChanger.app from the SwiftPM executable.
 #
 # Env overrides (used by CI):
-#   VERSION           marketing version (default 0.1.0)
+#   VERSION           marketing version (default 0.1.1)
 #   CODESIGN_IDENTITY signing identity ("-" for ad-hoc; default: local
 #                     Developer ID)
 set -e
 cd "$(dirname "$0")"
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.1.1}"
 # "SOUIRE" is how the certificate itself spells it (as in PaperPress).
 IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: BENJAMIN RICHARD SOUIRE (SZHK3JVH6J)}"
 

@@ -95,20 +95,24 @@ again. Smart Name needs a Mac with Apple Intelligence turned on.
 
 - **Preview first.** Every new name is computed before anything moves. Grey
   rows with a ⚠️ show what will be skipped and why: the name is already taken,
-  two files want the same name, or the name is invalid or empty.
+  two files want the same name, or the name is empty, invalid, too long, or
+  starts with a dot, which would hide the file in Finder. Renaming one file by
+  hand still lets you hide it.
 - **Chained renames just work.** A shift (`1→2, 2→3, 3→4`), a swap (`a↔b`) or a
   rotation is routed through a temporary name, so it isn't refused or
   clobbered.
 - **All or nothing.** If any file in a batch can't be moved, the files already
   moved are put back. If one can't be put back, FilenameChanger tells you
   exactly where it was left.
-- **Never overwrites.** An existing file is never replaced, and case-only
-  renames (`photo` → `PHOTO`) work on case-insensitive volumes.
-- **⌘Z undoes the whole batch**, and ⇧⌘Z redoes it.
+- **Never overwrites.** An existing file is never replaced, even one that
+  turns up as the batch runs, and case-only renames (`photo` → `PHOTO`) work on
+  case-insensitive volumes.
+- **⌘Z undoes the whole batch**, and ⇧⌘Z redoes it. If a file is in the way,
+  nothing moves, and ⌘Z works again once it's cleared.
 - **Hidden files are skipped.** `.DS_Store` and hidden folders are never
   queued. A file added twice, even through a symlink, appears once.
-- **Settings are never lost.** A presets or history file that can't be read is
-  kept as a `.bak`, not thrown away.
+- **Settings are never lost.** A preset that can't be read is kept in a `.bak`
+  file, and the others still load.
 
 ## Working with files
 
@@ -151,7 +155,8 @@ FilenameChanger adds three actions to the Shortcuts app:
 
 The first two run in the background without opening the window, and hand back
 the renamed files for the next action. A file they can't name is left as it
-is; if nothing could be renamed, the action stops with the reason. Pair them
+is; if nothing could be renamed, the action stops with the reason. Text or a
+picture that isn't a file yet needs **Save File** first. Pair them
 with a folder automation ("When files are added to Scans") to name every scan
 as it lands. Each batch appears in History, though it can't be undone with ⌘Z.
 
@@ -242,8 +247,8 @@ Releases are cut by tag. Pushing a `v*` tag makes CI build, sign, notarize and
 staple the app and a DMG, then publish a GitHub Release:
 
 ```sh
-git tag v0.1.0
-git push --tags
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 A `vX.Y.Z-something` tag (e.g. `v0.2.0-rc1`) publishes as a prerelease.
