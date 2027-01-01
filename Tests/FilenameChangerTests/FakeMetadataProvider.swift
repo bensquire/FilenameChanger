@@ -12,7 +12,7 @@ struct FakeMetadataProvider: FileMetadataProvider {
     var existingNames: Set<String> = []
     var folderNames: Set<String> = []
 
-    func metadata(for url: URL) -> FileMetadata {
+    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
         metadataByName[url.lastPathComponent] ?? FileMetadata()
     }
 

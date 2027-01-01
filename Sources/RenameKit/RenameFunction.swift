@@ -330,27 +330,31 @@ public enum RenameFunction: Sendable, Equatable, Codable {
         }
     }
 
-    /// Whether this function reads the file's own dates or EXIF: a Date stamp
-    /// taken from the file, or a Sequence sorted by date. The engine skips
-    /// that disk and ImageIO read for everything else.
-    public var readsFileDates: Bool {
+    /// What this function needs to know about each file besides its name: the
+    /// dates a Date stamp or a sorted Sequence takes from it, or what Smart
+    /// Name read. The engine reads nothing else, and nothing for the rest.
+    public var metadataFields: MetadataFields {
         switch self {
         case let .date(config):
-            if case .custom = config.source { return false }
-            return true
-        case let .sequence(config): return config.sort == .fileDate || config.sort == .exifDate
-        default: return false
+            switch config.source {
+            case .custom: return []
+            case .fileCreated: return .fileDates
+            case .exif: return .exifDate
+            }
+        case let .sequence(config):
+            switch config.sort {
+            case .custom, .alphabetical: return []
+            case .fileDate: return .fileDates
+            case .exifDate: return .exifDate
+            }
+        case .smartName: return .document
+        default: return []
         }
     }
 
     /// Whether this function names a file from what reading its contents
     /// found: Smart Name, which needs the file read before it can say anything.
-    public var readsDocument: Bool {
-        switch self {
-        case .smartName: return true
-        default: return false
-        }
-    }
+    public var readsDocument: Bool { metadataFields.contains(.document) }
 
     /// Whether this function puts the files in an order of its own, so the
     /// table's order (dragging rows) doesn't decide anything: a sorted Sequence.
@@ -360,8 +364,6 @@ public enum RenameFunction: Sendable, Equatable, Codable {
         default: return false
         }
     }
-
-    var readsMetadata: Bool { readsFileDates || readsDocument }
 
     /// Whether a "/" in the name this function proposes means a folder to file
     /// the file into, rather than a mistake: a Smart Name template that has
