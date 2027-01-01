@@ -21,6 +21,8 @@ Before writing a helper, look for the one that exists, and call it:
   engine and the sequencer share. Case folding, not `lowercased()`: the disk
   takes "straße" and "STRASSE" for one name.
 - `URL.filePath`: a URL's path for the disk, with no percent encoding.
+- `PlannedRename.move`: a row's move, to the very path the plan checked.
+- `FileItem.split(_:)`: a name split at its extension, which a folder's never is.
 - `MoveTrail`: where a file is after a list of moves.
 - `RenameEngine.planOverride`: a single-file rename checked by the batch's
   rules.
@@ -39,9 +41,10 @@ Before writing a helper, look for the one that exists, and call it:
 
 In tests, `FakeMetadataProvider.swift` has the fake provider, one that counts
 its reads (`CountingProvider`), `items(_:in:)` for file items under a throwaway
-folder, and `proposedName(_:_:)` for a one-file function test.
+folder, and `proposedName(_:_:)` and `plannedIssue(_:_:)` for a one-file test.
 `TestSupport.swift` has `Sandbox`, a temp folder of real files that removes
-itself, `makeTestModel` and `FakeSummarizer`. A second spelling of the same
+itself, `makeDiskModel` for a model over one, `makeTestModel` for one on fakes,
+and `FakeSummarizer`. A second spelling of the same
 thing is a bug waiting for one of them to drift.
 
 **Incorrect (a fresh spelling of an existing helper):**

@@ -52,15 +52,14 @@ struct PersistenceTests {
         // Arrange: three presets, the middle one's function renamed to one this
         // version doesn't have.
         let temp = try Sandbox()
-        let presets = ["first", "from-the-future", "last"].map {
-            Preset(name: $0, steps: [.prepend(text: $0)], options: RenameOptions())
+        let functions: [RenameFunction] = [.prepend(text: "1"), .append(text: "2"), .prepend(text: "3")]
+        let presets = functions.enumerated().map {
+            Preset(name: "\($0)", steps: [$1], options: RenameOptions())
         }
         try PersistenceStore(directory: temp.root).savePresets(presets)
         let saved = try #require(temp.contents(of: "presets.json"))
-        let parts = saved.components(separatedBy: #""prepend""#)
-        try #require(parts.count == 4)
-        let edited =
-            parts[0] + #""prepend""# + parts[1] + #""translate""# + parts[2] + #""prepend""# + parts[3]
+        let edited = saved.replacingOccurrences(of: #""append""#, with: #""translate""#)
+        try #require(edited != saved)
         temp.file("presets.json", contents: edited)
 
         // Act
@@ -75,9 +74,7 @@ struct PersistenceTests {
     @Test("a presets file that can't be opened is set aside, not written over")
     func unopenablePresetsSetAside() throws {
         let temp = try Sandbox()
-        let file = temp.file("presets.json", contents: "[]")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
+        temp.directory("presets.json")  // opening a folder as a file fails anywhere
 
         let loaded = PersistenceStore(directory: temp.root).loadPresets()
 

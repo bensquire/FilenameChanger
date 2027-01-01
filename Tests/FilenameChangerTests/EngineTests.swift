@@ -100,11 +100,12 @@ struct EngineTests {
     @Test("Hide Extensions strips the extension from the displayed name only")
     func displayNameHidesExtension() {
         // Off: the name is shown whole.
-        #expect(RenameOptions(hideExtension: false).displayName(for: "photo.jpg") == "photo.jpg")
+        #expect(
+            RenameOptions(hideExtension: false).displayName(for: "photo.jpg", isFolder: false) == "photo.jpg")
         // On: only the extension is hidden for display.
-        #expect(RenameOptions(hideExtension: true).displayName(for: "photo.jpg") == "photo")
+        #expect(RenameOptions(hideExtension: true).displayName(for: "photo.jpg", isFolder: false) == "photo")
         // A name with no extension is unchanged either way.
-        #expect(RenameOptions(hideExtension: true).displayName(for: "notes") == "notes")
+        #expect(RenameOptions(hideExtension: true).displayName(for: "notes", isFolder: false) == "notes")
     }
 
     @Test(
@@ -181,13 +182,16 @@ struct EngineTests {
     }
 
     @Test(
-        "the plan checks the path the move will use",
-        arguments: ["new.txt", "Acme/new.txt", "a b#c%20?.txt", "é.txt"])
-    func plannedPathIsMovedPath(name: String) {
-        for folder in ["/", "/tmp/fnc-test", "/tmp/a b#c"] {
-            let item = FileItem(url: URL(filePath: folder).appending(component: "old.txt"))
-            #expect(item.path(renamedTo: name) == item.url.renamed(to: name).filePath)
-        }
+        "a row's move goes from where the file is to its new name there, whatever is in either",
+        arguments: [
+            ("/old.txt", "new.txt", "/new.txt"), ("/tmp/old.txt", "é.txt", "/tmp/é.txt"),
+            ("/tmp/a b#c/old.txt", "50%20 #1?.txt", "/tmp/a b#c/50%20 #1?.txt"),
+        ])
+    func moveOfARow(from: String, name: String, to: String) {
+        let item = FileItem(url: URL(filePath: from))
+        let row = RenameEngine.planOverride(name: name, for: item, provider: FakeMetadataProvider())
+        #expect(row.move.from == item.url)
+        #expect(row.move.to.path(percentEncoded: false) == to)
     }
 
     @Test("two files in different folders may take the same name")
@@ -329,13 +333,9 @@ struct EngineTests {
         arguments: [("n", 255), ("é", 127), ("日", 255), ("😀", 127)])
     func nameLength(character: String, most: Int) {
         // Arrange: the file is called one character; padding makes the rest.
-        let file = items([character])
         func issue(length: Int) -> RenameIssue? {
-            RenameEngine.plan(
-                items: file,
-                function: .insertCharacters(text: character, mode: .fromEnd, padToLength: length),
-                options: RenameOptions(), provider: FakeMetadataProvider()
-            ).first?.issue
+            plannedIssue(
+                character, .insertCharacters(text: character, mode: .fromEnd, padToLength: length))
         }
         // Act / Assert
         #expect(issue(length: most) == nil)
@@ -360,10 +360,8 @@ struct EngineTests {
             ("env.txt", .prepend(text: "."), true),
         ])
     func hiddenNameFlagged(name: String, function: RenameFunction, hidesExtension: Bool) {
-        let plan = RenameEngine.plan(
-            items: items([name]), function: function,
-            options: RenameOptions(hideExtension: hidesExtension), provider: FakeMetadataProvider())
-        #expect(plan.first?.issue == .hidden)
+        let issue = plannedIssue(name, function, options: RenameOptions(hideExtension: hidesExtension))
+        #expect(issue == .hidden)
     }
 
     @Test("a file that is hidden already can be renamed as one")

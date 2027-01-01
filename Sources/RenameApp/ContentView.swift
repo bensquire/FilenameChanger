@@ -504,21 +504,3 @@ struct SheetButtons: View {
         }
     }
 }
-
-extension RenameIssue: LocalizedError {
-    public var errorDescription: String? { explanation }
-
-    /// Why a row can't be renamed, in words for the person: a grey row's
-    /// tooltip, a line in the alert, and a file Shortcuts left alone.
-    var explanation: String {
-        switch self {
-        case .collision: return "A file with this name already exists."
-        case .duplicateResult: return "Another row would get this same name."
-        case .invalidName: return "This name is empty, or contains a “/” or a folder that can’t be made."
-        case .tooLong:
-            return "This name is too long. A name can have 255 characters, fewer with accents or emoji."
-        case .hidden: return "This name starts with a dot, which would hide the file in Finder."
-        case .tooSlow: return "This pattern takes too long to match against this name."
-        }
-    }
-}

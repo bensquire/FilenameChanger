@@ -17,7 +17,7 @@ folder and hands the files to `model.add(urls:)`, so the model itself stays
 environment-free. `FILENAMECHANGER_STORE` is read there too, and becomes the
 `PersistenceStore` handed to `AppModel`. Diagnostics for one investigation go
 in a separate file, marked temporary, and are deleted before handover. They are never woven into
-`RenameEngine.plan` or `AppModel.applyMoves`, where stripping them means
+`RenameEngine.plan` or `AppModel.apply`, where stripping them means
 editing the code that renames.
 
 There is no helper and no protocol on standard output here, so a temporary
@@ -29,7 +29,7 @@ with `log stream`, and comes out with the rest before handover.
 
 ```swift
 if ProcessInfo.processInfo.environment["DEBUG_PLAN"] != nil {
-    print(item.originalName, proposedNames[item.id] ?? "-")   // inside RenameEngine.plan, per row
+    print(item.originalName, drafts[row].name ?? "-")   // inside RenameEngine.plan, per row
 }
 ```
 

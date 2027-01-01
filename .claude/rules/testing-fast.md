@@ -11,7 +11,7 @@ paths: ["Tests/**/*.swift"]
 **Impact: MEDIUM**
 
 A test is first for what it proves, then as cheap as that allows — never the
-other way round. The suite is fast: 230 tests in 26 suites ran in 0.34 s on 1
+other way round. The suite is fast: 231 tests in 26 suites ran in 0.33 s on 1
 January 2027, and `make test` took 1.7 to 2.1 s wall clock with the build warm
 (about 21 s from clean, most of it compiling). It is a debug build; nothing in
 it needs optimising. Speed is bought by not paying for what the test does not
@@ -44,5 +44,5 @@ model.performRename(undoManager: nil)
 let sandbox = try Sandbox(["2.txt", "1.txt"])   // two real files, a few bytes each
 sandbox.write("TWO", to: "2.txt")
 sandbox.write("ONE", to: "1.txt")
-let model = makeModel(in: sandbox.directory)    // real provider, real moveItem
+let model = makeDiskModel(in: sandbox)    // real provider, real moves
 ```

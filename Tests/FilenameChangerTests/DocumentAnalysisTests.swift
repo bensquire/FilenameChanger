@@ -99,6 +99,23 @@ struct DocumentAnalysisTests {
         #expect(model.analysis.status.isEmpty)
     }
 
+    @Test("a document that gives no date gets its file's")
+    func fileDateStandsIn() async {
+        // Arrange
+        let created = FileMetadata(creationDate: localNoon(2026, 3, 3))
+        let model = makeTestModel(
+            provider: FakeMetadataProvider(metadataByName: ["a.pdf": created]),
+            summarizer: FakeSummarizer(titles: ["a.pdf": "Water Bill"]))
+        model.add(urls: items(["a.pdf"]).map(\.url))
+
+        // Act
+        model.step.kind = .smartName
+        await model.analysis.waitUntilIdle()
+
+        // Assert
+        #expect(model.plan.map(\.proposedName) == ["20260303 - Water Bill.pdf"])
+    }
+
     @Test("a file that can't be read says why, and isn't renamed")
     func failureIsReported() async {
         let model = makeModel(FakeSummarizer(titles: [:]), names: ["a.zip"])
@@ -172,7 +189,7 @@ private final class DiskSummarizer: DocumentSummarizer {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func summarize(_ text: String, of url: URL) async throws -> DocumentSummary {
+    func summarize(_ text: String) async throws -> DocumentSummary {
         DocumentSummary(title: text, date: localNoon(2026, 3, 3))
     }
 }

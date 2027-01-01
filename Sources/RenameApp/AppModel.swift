@@ -64,7 +64,7 @@ public final class AppModel {
         self.provider = provider
         self.summarizer = summarizer
         self.store = store
-        self.analysis = DocumentAnalysis(summarizer: summarizer)
+        self.analysis = DocumentAnalysis(summarizer: summarizer, provider: provider)
         self.mover = FileMover(moveItem: moveItem ?? FileMover.moveExclusively)
         self.presets = store.loadPresets()
         self.history = store.loadHistory()
@@ -97,9 +97,7 @@ public final class AppModel {
             items: items, functions: functions, options: options,
             summaries: readsDocuments ? analysis.summaries : [:], looksAtDisk: looksAtDisk)
         if let latestPlan, latestPlan.inputs == inputs { return latestPlan.plan }
-        let plan = RenameEngine.plan(
-            items: items, steps: inputs.functions, options: options,
-            provider: planProvider(for: inputs.functions, documents: windowDocuments))
+        let plan = Self.plan(from: inputs, reading: provider)
         latestPlan = (inputs, plan)
         return plan
     }
@@ -111,7 +109,30 @@ public final class AppModel {
         let functions: [RenameFunction]
         let options: RenameOptions
         let summaries: [FileItem.ID: DocumentSummary]
-        let looksAtDisk: Int
+        var looksAtDisk = 0
+    }
+
+    /// Work a plan out, for the window or for Shortcuts. Static, so that it can
+    /// use nothing that isn't in `inputs`, where a change would go unnoticed.
+    private static func plan(
+        from inputs: PlanInputs, reading provider: FileMetadataProvider
+    ) -> [PlannedRename] {
+        var provider = provider
+        if !inputs.summaries.isEmpty {
+            provider = SummarizedMetadataProvider(
+                base: provider, documents: documents(of: inputs.items, in: inputs.summaries))
+        }
+        return RenameEngine.plan(
+            items: inputs.items, steps: inputs.functions, options: inputs.options, provider: provider)
+    }
+
+    /// What Smart Name found for `items`, keyed by where each is now.
+    private static func documents(
+        of items: [FileItem], in summaries: [FileItem.ID: DocumentSummary]
+    ) -> [URL: DocumentSummary] {
+        Dictionary(
+            items.compactMap { item in summaries[item.id].map { (item.url, $0) } },
+            uniquingKeysWith: { first, _ in first })
     }
 
     @ObservationIgnored private var latestPlan: (inputs: PlanInputs, plan: [PlannedRename])?
@@ -122,26 +143,6 @@ public final class AppModel {
     /// changed since.
     public func planAfresh() {
         looksAtDisk += 1
-    }
-
-    /// What Smart Name found for the window's files, keyed by where each is now.
-    private var windowDocuments: [URL: DocumentSummary] {
-        let summaries = analysis.summaries
-        return Dictionary(
-            items.compactMap { item in summaries[item.id].map { (item.url, $0) } },
-            uniquingKeysWith: { first, _ in first })
-    }
-
-    /// The provider a plan reads, with what Smart Name found for each file
-    /// in place of the disk read: a summary already carries its fallback date,
-    /// so typing a template never goes to the disk — unless another step (a
-    /// Date stamp, a date-sorted Sequence) reads the file's own dates too.
-    private func planProvider(
-        for functions: [RenameFunction], documents: @autoclosure () -> [URL: DocumentSummary]
-    ) -> FileMetadataProvider {
-        guard functions.contains(where: \.readsDocument) else { return provider }
-        return SummarizedMetadataProvider(
-            base: provider, documents: documents())
     }
 
     /// Read every file Smart Name hasn't yet — only while a step is Smart
@@ -267,10 +268,8 @@ public final class AppModel {
     /// failures when the whole batch succeeded.
     private func commit(_ actions: [PlannedRename], undoManager: UndoManager?) -> FileMover.Outcome {
         guard !actions.isEmpty else { return FileMover.Outcome() }
-        let moves = actions.map { MoveOp(from: $0.url, to: $0.url.renamed(to: $0.proposedName)) }
-        let outcome = apply(
-            RenameSequencer.ordered(moves).map(FileMover.Step.move), undoManager: undoManager,
-            actionName: "Rename")
+        let moves = RenameSequencer.ordered(actions.map(\.move))
+        let outcome = apply(moves.map(FileMover.Step.move), undoManager: undoManager)
         if outcome.failures.isEmpty {
             recordHistory(
                 actions.map { HistoryEntry.Row(original: $0.originalName, renamed: $0.proposedName) })
@@ -300,12 +299,13 @@ public final class AppModel {
         // A shortcut can hand the same file over twice; it is renamed once.
         var rows: [String: FileItem] = [:]
         var items: [FileItem] = []
-        for url in urls where rows[Self.identityKey(url)] == nil {
+        let keys = urls.map(Self.identityKey)
+        for (key, url) in zip(keys, urls) where rows[key] == nil {
             let item = item(at: url)
-            rows[Self.identityKey(url)] = item
+            rows[key] = item
             items.append(item)
         }
-        var documents: [URL: DocumentSummary] = [:]
+        var documents: [FileItem.ID: DocumentSummary] = [:]
         var skipped: [String] = []
         if steps.contains(where: \.readsDocument) {
             guard summarizer.availability == .available else {
@@ -313,9 +313,9 @@ public final class AppModel {
             }
             (documents, skipped) = await readDocuments(items)
         }
-        let plan = RenameEngine.plan(
-            items: items, steps: steps, options: options,
-            provider: planProvider(for: steps, documents: documents))
+        let plan = Self.plan(
+            from: PlanInputs(items: items, functions: steps, options: options, summaries: documents),
+            reading: provider)
         skipped += plan.compactMap { row in row.issue.map { "\(row.originalName): \($0.explanation)" } }
         let actions = RenameEngine.actionableRenames(plan)
         if actions.isEmpty, !skipped.isEmpty {
@@ -327,7 +327,7 @@ public final class AppModel {
                 "Nothing was renamed. " + outcome.failures.joined(separator: " "))
         }
         let trail = MoveTrail(outcome.moves)
-        let files = urls.map { trail.location(of: rows[Self.identityKey($0)]?.url ?? $0) }
+        let files = zip(keys, urls).map { trail.location(of: rows[$0]?.url ?? $1) }
         return OutsideRename(files: files, skipped: skipped)
     }
 
@@ -335,24 +335,21 @@ public final class AppModel {
     /// the window's (which gets a scan's text while the model answers for the
     /// file before), starting from what the window has read — or been told —
     /// for any of them. Returns what was found, and why the rest weren't.
-    private func readDocuments(_ items: [FileItem]) async -> ([URL: DocumentSummary], [String]) {
-        let reader = DocumentAnalysis(summarizer: summarizer)
-        let known = windowDocuments
+    private func readDocuments(_ items: [FileItem]) async -> (
+        found: [FileItem.ID: DocumentSummary], failures: [String]
+    ) {
+        let reader = DocumentAnalysis(summarizer: summarizer, provider: provider)
+        let known = Self.documents(of: self.items, in: analysis.summaries)
         for item in items {
             if let summary = known[item.url] { reader.correct(item.id, to: summary) }
         }
         reader.analyze(items)
         await reader.waitUntilIdle()
-        var documents: [URL: DocumentSummary] = [:]
-        var failures: [String] = []
-        for item in items {
-            if let summary = reader.summaries[item.id] {
-                documents[item.url] = summary
-            } else if case let .failed(reason) = reader.status[item.id] {
-                failures.append("\(item.originalName): \(reason)")
-            }
+        let failures = items.compactMap { item -> String? in
+            guard case let .failed(reason) = reader.status[item.id] else { return nil }
+            return "\(item.originalName): \(reason)"
         }
-        return (documents, failures)
+        return (reader.summaries, failures)
     }
 
     /// Rename a single file now (double-click / context menu), outside the
@@ -374,28 +371,21 @@ public final class AppModel {
             if let issue = planned.issue { renameFailures = ["\(trimmed): \(issue.explanation)"] }
             return false
         }
-        let move = MoveOp(from: item.url, to: item.url.renamed(to: trimmed))
-        let outcome = apply([.move(move)], undoManager: undoManager, actionName: "Rename")
-        guard outcome.failures.isEmpty else {
-            renameFailures = outcome.failures
-            return false
-        }
-        recordHistory([.init(original: item.originalName, renamed: trimmed)])
-        return true
+        let failures = commit([planned], undoManager: undoManager).failures
+        if !failures.isEmpty { renameFailures = failures }
+        return failures.isEmpty
     }
 
     /// Execute steps in order, updating the table and registering the inverse
     /// for undo. All-or-nothing (see `FileMover`). Returns what happened, with
     /// no failures when the whole batch succeeded; the table keeps pointing at
     /// each file's real location either way.
-    private func apply(
-        _ steps: [FileMover.Step], undoManager: UndoManager?, actionName: String
-    ) -> FileMover.Outcome {
+    private func apply(_ steps: [FileMover.Step], undoManager: UndoManager?) -> FileMover.Outcome {
         let outcome = mover.run(steps)
         updateItemURLs(outcome.moves)
         planAfresh()  // also after a failure, for what was in the way
-        if outcome.failures.isEmpty, !outcome.applied.isEmpty {
-            registerUndo(outcome.inverse, with: undoManager, actionName: actionName)
+        if let undoManager, outcome.failures.isEmpty, !outcome.applied.isEmpty {
+            registerUndo(outcome.inverse, with: undoManager)
         }
         return outcome
     }
@@ -403,18 +393,14 @@ public final class AppModel {
     /// Have ⌘Z carry out `steps`. An undo that fails (a file is in the way, say)
     /// puts everything back and says why, and stays on offer if it could work
     /// once that is cleared. A redo is the same, the other way round.
-    private func registerUndo(
-        _ steps: [FileMover.Step], with undoManager: UndoManager?, actionName: String
-    ) {
-        undoManager?.registerUndo(withTarget: self) { model in
-            let outcome = model.apply(steps, undoManager: undoManager, actionName: actionName)
+    private func registerUndo(_ steps: [FileMover.Step], with undoManager: UndoManager) {
+        undoManager.registerUndo(withTarget: self) { model in
+            let outcome = model.apply(steps, undoManager: undoManager)
             guard !outcome.failures.isEmpty else { return }
             model.renameFailures = outcome.failures
-            if outcome.canRetry {
-                model.offerAgain(steps, with: undoManager, actionName: actionName)
-            }
+            if outcome.canRetry { model.offerAgain(steps, with: undoManager) }
         }
-        undoManager?.setActionName(actionName)
+        undoManager.setActionName("Rename")
     }
 
     /// Put an undo that failed back on the undo stack, or a redo that failed
@@ -424,12 +410,11 @@ public final class AppModel {
     /// other batches on both stacks stay where they are.
     /// /documentation/foundation/undomanager/isundoing
     private func offerAgain(
-        _ steps: [FileMover.Step], with undoManager: UndoManager?, actionName: String
+        _ steps: [FileMover.Step], with undoManager: UndoManager
     ) {
-        guard let undoManager else { return }
         let wasUndoing = undoManager.isUndoing
         undoManager.registerUndo(withTarget: self) { model in
-            model.registerUndo(steps, with: undoManager, actionName: actionName)
+            model.registerUndo(steps, with: undoManager)
         }
         Task { if wasUndoing { undoManager.redo() } else { undoManager.undo() } }
     }
@@ -487,16 +472,13 @@ public final class AppModel {
     }
 }
 
-/// Smart Name's findings as file metadata. Unless another step needs the
-/// file's own dates, this never asks the base provider (a disk and ImageIO
-/// read per file).
+/// A provider that also has Smart Name's findings, as file metadata.
 private struct SummarizedMetadataProvider: FileMetadataProvider {
     let base: FileMetadataProvider
     let documents: [URL: DocumentSummary]
 
     func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
-        let fromFile = fields.subtracting(.document)
-        var metadata = fromFile.isEmpty ? FileMetadata() : base.metadata(for: url, reading: fromFile)
+        var metadata = base.metadata(for: url, reading: fields)
         metadata.document = documents[url]
         return metadata
     }

@@ -53,7 +53,7 @@ Shortcuts finds the actions; strips the executable; copies
 `icon/FilenameChanger.icns`; writes `Info.plist` from
 `scripts/Info.plist.template` with the version and checks it with `plutil`;
 signs the app with the hardened runtime and a timestamp; and verifies the
-signature. The result is 972 KB (`du -sh`): the executable 900 KB, the icon
+signature. The result is 1,060 KB (`du -sk`): the executable 992 KB, the icon
 40 KB, the metadata 20 KB. Check the actions landed with
 `plutil -p FilenameChanger.app/Contents/Resources/Metadata.appintents/extract.actionsdata | grep Intent`.
 

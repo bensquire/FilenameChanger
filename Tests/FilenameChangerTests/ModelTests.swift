@@ -57,7 +57,7 @@ struct PlanKeepingTests {
     private func makeModel() -> (AppModel, CountingProvider) {
         let disk = CountingProvider()
         let model = makeTestModel(provider: disk)
-        model.add(urls: ["a.txt", "b.txt"].map { URL(filePath: "/tmp/fnc-test/\($0)") })
+        model.add(urls: items(["a.txt", "b.txt"]).map(\.url))
         model.step.prependText = "x-"
         return (model, disk)
     }
@@ -94,7 +94,7 @@ struct PlanKeepingTests {
     func renamePlansAfresh() throws {
         // Arrange: planned while both names were free, then one is taken.
         let sandbox = try Sandbox(["a.txt", "b.txt"])
-        let model = makeTestModel(provider: SystemFileMetadataProvider(), storeIn: sandbox.url("store"))
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt", "b.txt"]))
         model.step.prependText = "x-"
         #expect(model.plan.allSatisfy { $0.willRename })

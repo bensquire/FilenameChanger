@@ -91,8 +91,7 @@ public enum RenameSequencer {
         let sources = moves.map(\.from.caseFoldedPathKey)
         let moveFrom = Dictionary(
             zip(sources, moves.indices), uniquingKeysWith: { first, _ in first })
-        var contents = Array(repeating: [Int](), count: moves.count)
-        var vacating = contents
+        var waits = Array(repeating: [Int](), count: moves.count)
         // The nearest folder above a path that is itself moving. Kept per
         // folder, as a batch's files are mostly in one.
         var movingFolders: [String: Int?] = [:]
@@ -104,20 +103,22 @@ public enum RenameSequencer {
             movingFolders[folder] = found
             return found
         }
+        for index in moves.indices {
+            if let folder = movingFolder(above: sources[index]) { waits[folder].append(index) }
+        }
         for (index, move) in moves.enumerated() {
-            if let folder = movingFolder(above: sources[index]) { contents[folder].append(index) }
             let destination = move.to.caseFoldedPathKey
             if destination != sources[index], let occupant = moveFrom[destination] {
-                vacating[index].append(occupant)
+                waits[index].append(occupant)
             }
             let home = sources[index].parentPath
             var folder = destination.parentPath
             while folder.count > home.count {
-                if let occupant = moveFrom[folder] { vacating[index].append(occupant) }
+                if let occupant = moveFrom[folder] { waits[index].append(occupant) }
                 folder = folder.parentPath
             }
         }
-        return zip(contents, vacating).map { $0 + $1 }
+        return waits
     }
 }
 

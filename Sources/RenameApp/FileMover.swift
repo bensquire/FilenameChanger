@@ -32,11 +32,10 @@ struct FileMover {
             }
         }
 
-        /// Whether the file a move takes is still there to be moved. Asked of
-        /// the name itself: a link whose target has gone is still a file.
+        /// Whether the file a move takes is still there to be moved.
         var canStillHappen: Bool {
             guard case let .move(move) = self else { return true }
-            return (try? FileManager.default.attributesOfItem(atPath: move.from.filePath)) != nil
+            return SystemFileMetadataProvider().fileExists(atPath: move.from.filePath)
         }
     }
 
