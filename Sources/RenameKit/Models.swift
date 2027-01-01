@@ -9,6 +9,8 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     }
     /// The left-edge checkbox: an unchecked row is skipped by the rename.
     public var isEnabled: Bool
+    /// A folder's name has no extension to keep: "v1.2" is all name.
+    public let isFolder: Bool
 
     /// The path of the folder the file is in, and its name there. Kept, not
     /// taken from the URL each time: the plan needs both for every row on every
@@ -16,9 +18,10 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     public private(set) var folder: String
     public private(set) var originalName: String
 
-    public init(url: URL, isEnabled: Bool = true, id: UUID = UUID()) {
+    public init(url: URL, isFolder: Bool = false, isEnabled: Bool = true, id: UUID = UUID()) {
         self.id = id
         self.url = url
+        self.isFolder = isFolder
         self.isEnabled = isEnabled
         (folder, originalName) = Self.parts(of: url)
     }
@@ -52,9 +55,10 @@ public struct RenameOptions: Sendable, Equatable, Codable {
 
     /// The name as it should appear in the table: with its extension stripped
     /// when Hide Extensions is on. The extension is only hidden, never removed —
-    /// the real file keeps it — so this is a presentation concern.
-    public func displayName(for name: String) -> String {
-        hideExtension ? (name as NSString).deletingPathExtension : name
+    /// the real file keeps it — so this is a presentation concern. A folder has
+    /// none to hide.
+    public func displayName(for name: String, isFolder: Bool = false) -> String {
+        hideExtension && !isFolder ? (name as NSString).deletingPathExtension : name
     }
 }
 
@@ -141,8 +145,9 @@ public struct PlannedRename: Identifiable, Sendable, Equatable {
     public let id: UUID
     public let url: URL
     public let originalName: String
-    /// Mirrors the source `FileItem`'s checkbox, so the table can draw the row
+    /// Mirrors of the source `FileItem`'s, so the table can draw the row
     /// without scanning the item list for each row.
+    public let isFolder: Bool
     public let isEnabled: Bool
     public let proposedName: String
     /// False when the row is skipped: disabled, no match, unchanged, or blocked
@@ -151,12 +156,13 @@ public struct PlannedRename: Identifiable, Sendable, Equatable {
     public let issue: RenameIssue?
 
     public init(
-        id: UUID, url: URL, originalName: String, isEnabled: Bool, proposedName: String,
+        id: UUID, url: URL, originalName: String, isFolder: Bool, isEnabled: Bool, proposedName: String,
         willRename: Bool, issue: RenameIssue?
     ) {
         self.id = id
         self.url = url
         self.originalName = originalName
+        self.isFolder = isFolder
         self.isEnabled = isEnabled
         self.proposedName = proposedName
         self.willRename = willRename

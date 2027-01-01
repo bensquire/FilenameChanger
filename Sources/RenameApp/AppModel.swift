@@ -170,9 +170,13 @@ public final class AppModel {
         // file inside it), or spell it two ways ("/var/…" vs "/private/var/…").
         var seen = Set(items.map { Self.identityKey($0.url) })
         for url in urls where seen.insert(Self.identityKey(url)).inserted {
-            items.append(FileItem(url: url))
+            items.append(item(at: url))
         }
         analyzeIfNeeded()
+    }
+
+    private func item(at url: URL) -> FileItem {
+        FileItem(url: url, isFolder: provider.isFolder(atPath: url.filePath))
     }
 
     /// The folder resolved through symlinks plus the file's own name, so two
@@ -259,7 +263,7 @@ public final class AppModel {
     public func rename(_ urls: [URL], steps: [RenameFunction], options: RenameOptions) async throws
         -> OutsideRename
     {
-        let items = urls.map { FileItem(url: $0) }
+        let items = urls.map(item(at:))
         var documents: [URL: DocumentSummary] = [:]
         var skipped: [String] = []
         if steps.contains(where: \.readsDocument) {

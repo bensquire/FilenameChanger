@@ -53,7 +53,7 @@ public enum RenameEngine {
             let item = drafts[row].item
             let context = ItemContext(index: sequenceIndex, metadata: metadata(for: item), options: options)
             sequenceIndex += 1
-            guard let proposal = chainedName(item.originalName, steps: steps, context: context),
+            guard let proposal = chainedName(item, steps: steps, context: context),
                 proposal.path != item.originalName
             else { continue }
             drafts[row].propose(proposal.path, issue: proposal.issue(renaming: item.originalName))
@@ -135,7 +135,8 @@ public enum RenameEngine {
 
         var row: PlannedRename {
             PlannedRename(
-                id: item.id, url: item.url, originalName: item.originalName, isEnabled: item.isEnabled,
+                id: item.id, url: item.url, originalName: item.originalName, isFolder: item.isFolder,
+                isEnabled: item.isEnabled,
                 proposedName: name ?? item.originalName,
                 willRename: isMover && name != item.originalName, issue: issue)
         }
@@ -209,16 +210,17 @@ public enum RenameEngine {
                 continue
             }
             guard let name = drafts[row].name, !take(name) else { continue }
-            let (base, ext) = split(name, hideExtension: true)
+            let item = drafts[row].item
+            let (base, ext) = split(name, hideExtension: !item.isFolder)
             func numbered(_ number: Int) -> String {
-                join(base: "\(base) \(number)", ext: ext, hideExtension: true)
+                join(base: "\(base) \(number)", ext: ext, hideExtension: !item.isFolder)
             }
             let key = drafts[row].destinationKey
             let last = lastNumber[key, default: 0]
             // Its own name may be one of those passed over: "same 2" stays so.
-            let own = drafts[row].item.originalName
-            if let number = Int(split(own, hideExtension: true).base.dropFirst(base.count + 1)),
-                number >= 1, number <= last, numbered(number).caseFolded == own.caseFolded,
+            let own = split(item.originalName, hideExtension: !item.isFolder).base
+            if let number = Int(own.dropFirst(base.count + 1)), number >= 1, number <= last,
+                numbered(number).caseFolded == item.originalName.caseFolded,
                 take(numbered(number))
             {
                 continue
@@ -269,22 +271,23 @@ public enum RenameEngine {
         }
     }
 
-    /// The name `steps` make of `name`, or nil to hold the row back: a step
+    /// The name `steps` make of `item`'s, or nil to hold the row back: a step
     /// still waiting on what it reads (Smart Name before the file is read)
     /// mustn't let the rest of the chain rename it without that step's part.
     /// The folders a step files into are set apart as it makes them, so the
     /// steps after it work on the name alone, and a "/" any other step makes
     /// stays an invalid name.
-    private static func chainedName(_ name: String, steps: [RenameFunction], context: ItemContext)
+    private static func chainedName(_ item: FileItem, steps: [RenameFunction], context: ItemContext)
         -> Proposal?
     {
-        var proposal = Proposal(name: name)
+        var proposal = Proposal(name: item.originalName)
         for step in steps {
             if step.isWaiting(for: context.metadata) { return nil }
             // Some functions (the word-splitting Change Case styles, Smart
             // Name) must never touch the extension, even when Hide Extensions
-            // is off.
-            let hidesExtension = context.options.hideExtension || step.preservesExtension
+            // is off. A folder has none: "v1.2" isn't a "v1" of kind ".2".
+            let hidesExtension =
+                (context.options.hideExtension || step.preservesExtension) && !item.isFolder
             let (base, ext) = split(proposal.name, hideExtension: hidesExtension)
             guard var newBase = step.proposedBaseName(for: base, context: context) else { continue }
             if step.makesFolders {

@@ -337,6 +337,29 @@ struct RenameOnDiskTests {
         #expect(model.plan.first?.issue == .collision)
     }
 
+    @Test("a folder is told from a file, and from a package, when it is added")
+    func foldersToldApart() throws {
+        // Arrange: a folder, a link to it, a package, which keeps its ".app",
+        // and a file.
+        let sandbox = try Sandbox(["v1.2.txt"])
+        sandbox.directory("v1.2")
+        sandbox.directory("Tool.app/Contents")
+        try FileManager.default.createSymbolicLink(
+            at: sandbox.url("link.d"), withDestinationURL: sandbox.url("v1.2"))
+        let model = makeModel(in: sandbox)
+        model.add(urls: sandbox.urls(["v1.2", "link.d", "Tool.app", "v1.2.txt"]))
+        model.step.kind = .append
+        model.step.appendText = "-old"
+
+        // Act
+        model.performRename(undoManager: nil)
+
+        // Assert
+        #expect(
+            model.items.map(\.originalName)
+                == ["v1.2-old", "link.d-old", "Tool-old.app", "v1.2-old.txt"])
+    }
+
     @Test("a file whose folder has gone just fails: no folder is made for it")
     func vanishedFolderIsNotRemade() throws {
         let sandbox = try Sandbox(["Trip/a.txt"])

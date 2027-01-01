@@ -82,7 +82,7 @@ public struct ContentView: View {
             .width(26)
             TableColumn("Original Name") { row in
                 Label {
-                    Text(model.options.displayName(for: row.originalName))
+                    Text(model.options.displayName(for: row.originalName, isFolder: row.isFolder))
                         .foregroundStyle(row.isEnabled ? .primary : .tertiary)
                 } icon: {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: row.url.path(percentEncoded: false)))
@@ -137,8 +137,8 @@ public struct ContentView: View {
     }
 
     @ViewBuilder private func newNameCell(_ row: PlannedRename) -> some View {
-        let original = model.options.displayName(for: row.originalName)
-        let proposed = model.options.displayName(for: row.proposedName)
+        let original = model.options.displayName(for: row.originalName, isFolder: row.isFolder)
+        let proposed = model.options.displayName(for: row.proposedName, isFolder: row.isFolder)
         let reading = model.readingStatus(for: row.id)
         if reading == .pending {
             HStack(spacing: 6) {
