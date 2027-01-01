@@ -107,6 +107,21 @@ struct EngineTests {
         #expect(RenameOptions(hideExtension: true).displayName(for: "notes") == "notes")
     }
 
+    @Test(
+        "a folder's name is all name: a dot in it starts no extension",
+        arguments: [
+            (RenameFunction.append(text: "-old"), "v1.2-old"), (.changeCase(.snake), "v1_2"),
+            (.sequence(SequenceConfig(placement: .replaceAll)), "001"),
+        ])
+    func folderHasNoExtension(function: RenameFunction, name: String) {
+        let folder = FileItem(url: URL(filePath: "/tmp/fnc-test/v1.2"), isFolder: true)
+        let plan = RenameEngine.plan(
+            items: [folder], function: function, options: RenameOptions(hideExtension: true),
+            provider: FakeMetadataProvider())
+        #expect(plan.first?.proposedName == name)
+        #expect(RenameOptions(hideExtension: true).displayName(for: "v1.2", isFolder: true) == "v1.2")
+    }
+
     @Test("two targets differing only in case are flagged as duplicates")
     func caseOnlyDuplicatesFlagged() {
         // On a case-insensitive volume "Same.txt" and "same.txt" are one file,
