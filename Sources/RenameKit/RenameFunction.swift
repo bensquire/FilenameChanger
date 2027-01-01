@@ -248,9 +248,9 @@ public struct DateConfig: Sendable, Equatable, Codable {
     }
 }
 
-/// Tidy-up toggles for the Clean Up function, applied in a fixed order:
-/// collapse runs of whitespace, replace spaces, strip accents, then remove
-/// characters that are unsafe in a file name.
+/// Tidy-up toggles for the Clean Up function, applied in a fixed order: remove
+/// characters that are unsafe in a file name, collapse runs of whitespace,
+/// replace spaces, then strip accents.
 public struct CleanUpConfig: Sendable, Equatable, Codable {
     public var collapseWhitespace: Bool
     public var replaceSpaces: Bool
@@ -481,19 +481,22 @@ public enum RenameFunction: Sendable, Equatable, Codable {
     /// May empty the name (a base of only illegal characters); the engine
     /// flags an emptied name as invalid, as it does for every function.
     private static func cleanUp(_ base: String, config: CleanUpConfig) -> String {
-        var result = base
-        if config.collapseWhitespace {
-            result = collapsingWhitespace(result)
+        func removingIllegal(_ text: String) -> String {
+            config.removeIllegal ? text.components(separatedBy: illegalCharacters).joined() : text
         }
+        var result = base
+        // Once before, as a tab or a line break is a space to collapse as well
+        // as a character to remove; and once after, for the gap a removed
+        // character leaves: "Report : final" has two spaces without its ":".
+        if config.collapseWhitespace { result = collapsingWhitespace(result) }
+        result = removingIllegal(result)
+        if config.collapseWhitespace { result = collapsingWhitespace(result) }
         if config.replaceSpaces {
-            result = result.replacingOccurrences(of: " ", with: config.spaceReplacement)
+            result = result.replacingOccurrences(of: " ", with: removingIllegal(config.spaceReplacement))
         }
         if config.removeDiacritics {
             result = result.folding(
                 options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-        }
-        if config.removeIllegal {
-            result = result.components(separatedBy: illegalCharacters).joined()
         }
         return result
     }
