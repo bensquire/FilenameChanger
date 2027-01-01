@@ -10,11 +10,11 @@ paths: ["Package.swift", "bundle.sh", "scripts/**", "icon/**"]
 
 **Impact: MEDIUM**
 
-`FilenameChanger.app` is 972 KB on disk (`du -sh`): the executable 900 KB
-(923,504 bytes), the icon 40 KB (40,897 bytes, quantised and repacked) and
+`FilenameChanger.app` is 1,044 KB on disk (`du -sk`): the executable 972 KB
+(995,552 bytes), the icon 40 KB (40,897 bytes, quantised and repacked) and
 the Shortcuts metadata 20 KB. That is the stripped `-Osize` release build of
-27 October 2026, Developer ID signed, with chains, Smart Name and the Shortcuts
-actions. Chains and Smart Name's filing added 68 KB to the executable (768 KB
+1 January 2027, Developer ID signed, with chains, Smart Name and the Shortcuts
+actions. The fixes in 0.1.1 added 72 KB to the executable. Chains and Smart Name's filing added 68 KB to the executable (768 KB
 before), App Intents 64 KB more; before Smart Name it was 716 KB, with a
 634 KB executable. `Package.swift` has no
 dependencies. The rename engine, the move sequencing, the wildcard translation,

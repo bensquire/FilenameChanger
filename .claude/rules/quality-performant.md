@@ -12,20 +12,27 @@ paths: ["Sources/RenameKit/**/*.swift", "Sources/RenameApp/AppModel.swift", "Sou
 
 The cost is in one place: the live plan. `AppModel.plan` reruns
 `RenameEngine.plan` on every change to a parameter, so every keystroke in a
-Find field plans every file in the list. Measured on 25 October 2026, release
-build, 1,000 empty files in a temp folder: a Prepend plan 12 ms, a Regex plan
-14 ms, a Date plan that reads each file's dates and EXIF 30 to 45 ms. The
-engine keeps that cost down where it is decided:
+Find field plans every file in the list. Measured on 1 January 2027, release
+build: a Prepend plan takes 9 ms for 1,000 files and 90 ms for 10,000, most of
+it asking the disk whether each new name is taken. The engine keeps that cost
+down where it is decided:
 
-- **Metadata is read only when used.** A file's dates and EXIF are a disk and
-  ImageIO read; only a Date stamp from the file uses them (`readsMetadata`).
-  Sequence's date sort reads each file's date once, not on every comparison.
-- **Disk existence is read once a row,** before the collision fix-point loop,
-  not inside it.
+- **Only the metadata a step uses is read** (`metadataFields`), once per file.
+  For 1,000 photos, file dates take 8 ms and EXIF 220 ms. EXIF dates are then
+  kept until the photo changes.
+- **Every pass over the list is linear.** Collisions, Force Unique and the
+  order of the moves each follow a row to the rows it affects, rather than
+  going over the list again. Going over it again made renumbering 4,000 files
+  take 3.9 s to put in order; it takes 5 ms.
+- **Slow patterns have a limit.** A regular expression can take hours against
+  one name, so the whole plan has 200 ms for slow matches
+  (`MatchingAllowance`), and a row past it says so.
 - **Patterns and formatters are built once.** `TextMatching` caches compiled
   regexes and `DateStamp` caches formatters, each in an `NSCache`.
-- **The view plans once a render.** `ContentView.body` computes `model.plan`
-  once and hands it to the table and the bottom bar.
+- **The plan is kept until something it depends on changes.** Selecting a row
+  renders the window again but plans nothing. The disk can change unseen, so
+  `planAfresh()` has it looked at again: when the app comes forward, after a
+  rename and before one.
 
 The rename itself moves files in the same folder, which is a rename on the
 volume, not a copy. It is not where the time goes.
@@ -35,18 +42,16 @@ Which code is hot is decided by measuring: `time` on a real folder, a plan over
 and after. Prose code stays prose. A hot path does not do a per-row disk read
 that a cheaper check could skip.
 
-**Incorrect (the plan recomputed per view; the disk read per comparison):**
+**Incorrect (a disk read per comparison; the whole list gone over for each row):**
 
 ```swift
-fileTable(model.plan); bottomBar(model.plan)   // two full plans per render
-sorted = items.sorted { provider.metadata(for: $0.url).modificationDate ?? .distantPast
-    < provider.metadata(for: $1.url).modificationDate ?? .distantPast }   // n log n reads
+sorted = items.sorted { date(of: $0) < date(of: $1) }   // n log n disk reads
+for row in rows { row.isTaken = rows.contains { $0.target == row.target } }   // n × n
 ```
 
-**Correct (once, and the reason kept):**
+**Correct (each file read once; each name counted once):**
 
 ```swift
-// Compute the plan once per render and hand it to the subviews, rather
-// than recomputing it (disk + EXIF work) separately in each.
-let plan = model.plan
+let dates = Dictionary(uniqueKeysWithValues: items.map { ($0.id, date(of: $0)) })
+let claims = Dictionary(grouping: rows, by: \.target)
 ```

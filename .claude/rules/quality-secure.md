@@ -23,17 +23,18 @@ paths: ["Sources/**/*.swift", "bundle.sh", "release.sh", "scripts/**", "Package.
   `moveItem`, which is `FileMover.moveExclusively`: the disk itself refuses a
   name that is taken, so a file that arrives at the last moment is safe too.
   `FileManager.moveItem` looks first and renames after, so it is only for a
-  disk that can't do that (ExFAT). The plan flags a name that is taken, wanted twice, empty,
-  `.`, `..` or contains `/`, before anything moves. A case-only rename is the
-  file itself, not a clash.
+  disk that can't do that (ExFAT). The plan flags a name that is taken, wanted
+  twice, empty, `.`, `..`, too long or contains `/`, before anything moves. A
+  case-only rename is the file itself, not a clash.
 - **Nothing is stranded.** A batch is ordered by `RenameSequencer`, so a chain
   or a swap never lands on a file that has not moved yet. A cycle goes through
   a hidden temporary name in the same folder. If any move fails, the moves
   already made are put back, newest first. A file that cannot be put back is
   named in the alert with where it was left. Undo replays the inverse moves.
-- **Settings are never lost.** `PersistenceStore` writes atomically, and a
-  presets or history file that will not decode is moved aside to `.bak`, not
-  overwritten by the next save.
+- **Settings are never lost.** `PersistenceStore` writes atomically. Entries
+  are read one by one: the good ones load, and a file with one that will not
+  decode is copied to `.bak` before a save can drop it. A file that can't be
+  read at all is moved there. A save that fails is shown in an alert.
 - **Signed and hardened.** `bundle.sh` signs with the hardened runtime and a
   timestamp; `release.yml` notarises the app and the DMG. The app is not
   sandboxed, so the checks above are what stand between a mistake and the

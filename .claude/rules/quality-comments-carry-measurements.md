@@ -27,8 +27,8 @@ is the number. A comment about speed carries the figure that was measured.
 **Incorrect (restates the name; no number; flowery):**
 
 ```swift
-/// Whether we read metadata.
-let readsMetadata = function.readsMetadata
+/// The metadata fields.
+let fields = function.metadataFields
 
 /// After a lot of careful thought we realised that reading metadata for every
 /// file could get really quite slow in big folders …
@@ -38,7 +38,7 @@ let readsMetadata = function.readsMetadata
 
 ```swift
 // Metadata is a disk + ImageIO read per file, and the plan reruns on every
-// keystroke; only a Date stamp uses it, so skip it for everything else.
-// 1,000 files, release build: a Prepend plan 12 ms, a file-date plan 45 ms.
-let readsMetadata = function.readsMetadata
+// keystroke, so only what a step uses is read.
+// 1,000 photos, release build: file dates 8 ms, EXIF dates 220 ms.
+let fields = function.metadataFields
 ```

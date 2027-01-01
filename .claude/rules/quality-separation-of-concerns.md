@@ -49,6 +49,6 @@ let clash = model.items.contains { $0.originalName.lowercased() == row.proposedN
 
 ```swift
 // RenameKit: the plan row carries .issue (.collision, .duplicateResult, .invalidName)
-// ContentView, through issueText
-if let issue = row.issue { … .help(issueText(issue)) }
+// ContentView, through its explanation
+if let issue = row.issue { … .help(issue.explanation) }
 ```

@@ -41,6 +41,6 @@ let stamp = DateStamp.string(from: Date(), pattern: pattern)       // "today": u
 **Correct:**
 
 ```swift
-existsOnDisk[item.id] = provider.fileExists(at: targetURL(for: item, name: name))
+let isTaken = provider.fileExists(atPath: item.path(renamedTo: name))
 let config = DateConfig(source: .custom(fixedDate), format: .preset(.isoDash))
 ```

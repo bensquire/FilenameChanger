@@ -15,8 +15,8 @@ them. `RenameFunction` says it in its own doc comment: "Adding a behaviour is a
 new case and its arm in `proposedBaseName` — never a flag threaded through the
 others." What the engine needs to know about a function is derived from the
 case: `preservesExtension` (the word-splitting Change Case styles never touch
-the extension) and `readsMetadata` (only a Date stamp from the file or its
-EXIF). A `RenameIssue` is a case with its text in `issueText`. A `TextCase`, a
+the extension) and `metadataFields` (the file dates, EXIF date or document it
+uses). A `RenameIssue` is a case with its text in `explanation`. A `TextCase`, a
 `DatePreset` and a `Placement` are cases the function switches on.
 
 Adding a function means a `RenameFunction` case and its arm, a `FunctionKind`
