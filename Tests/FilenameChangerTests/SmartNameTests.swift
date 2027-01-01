@@ -109,4 +109,21 @@ struct SmartNameTests {
         #expect(name(nil) == "20260303 - ACME ENERGY LTD - electricity bill (a).pdf")
         #expect(name(.snake) == "20260303 - acme_energy_ltd - electricity_bill (a).pdf")
     }
+
+    @Test(
+        "characters that don't show are dropped from what a document says",
+        arguments: [
+            ("Bill\u{202E}fdp.exe", "Billfdp.exe"),  // right-to-left override
+            ("Bill\u{0}\u{7} 2026", "Bill 2026"),  // NUL and bell
+            ("Water \u{200B} Bill\u{FEFF}", "Water Bill"),  // zero-width space and mark
+            ("Water\nBill\u{2028}2026", "Water Bill 2026"),  // line breaks are spaces
+            ("Family 👨‍👩‍👧", "Family 👨‍👩‍👧"),  // the joiners in an emoji stay
+        ])
+    func unseenCharactersDropped(title: String, expected: String) {
+        let result = proposedName(
+            "scan.pdf", .smartName(SmartNameConfig(template: "{title}", textCase: nil)),
+            provider: documentProvider("scan.pdf", DocumentSummary(title: title)))
+        // By code point: a string with a stray mark in it can look equal.
+        #expect(result.map { Array($0.unicodeScalars) } == Array((expected + ".pdf").unicodeScalars))
+    }
 }
