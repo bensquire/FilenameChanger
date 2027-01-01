@@ -22,14 +22,17 @@ public final class DocumentAnalysis {
     public private(set) var status: [FileItem.ID: Status] = [:]
 
     private let summarizer: DocumentSummarizer
+    /// For the date of a file whose contents give none.
+    private let provider: FileMetadataProvider
     /// Waiting to be read, oldest first.
     private var queue: [FileItem.ID] = []
     /// Where each row being read, or waiting to be, is now.
     private var locations: [FileItem.ID: URL] = [:]
     private var worker: Task<Void, Never>?
 
-    public init(summarizer: DocumentSummarizer) {
+    public init(summarizer: DocumentSummarizer, provider: FileMetadataProvider) {
         self.summarizer = summarizer
+        self.provider = provider
     }
 
     /// Whether the model can read files on this Mac right now. Read live: it
@@ -102,29 +105,31 @@ public final class DocumentAnalysis {
         defer { upcoming?.text.cancel() }  // stopped early: drop the look-ahead
         while let current = upcoming, !Task.isCancelled {
             upcoming = takeNext()
-            var place = current.url
             let result: Result<DocumentSummary, Error>
             do {
                 let text = try await current.text.value
                 // Removed while its text was being got: don't spend the model on it.
                 guard status[current.id] == .pending else { continue }
-                place = locations[current.id] ?? place
-                result = .success(try await summarizer.summarize(text, of: place))
+                result = .success(try await summarizer.summarize(text))
             } catch {
                 result = .failure(error)
             }
             // Forgotten (removed, or the list cleared) while it was being read.
             guard !Task.isCancelled, status[current.id] == .pending else { continue }
-            // Renamed from under the reader, which then found no file there, or
-            // none to take a date from: read it again where it is now.
-            if locations[current.id] != place, (try? result.get())?.date == nil {
+            let place = locations[current.id] ?? current.url
+            if case .failure = result, place != current.url {
+                // Renamed before it could be opened: read it where it is now.
                 queue.insert(current.id, at: 0)
                 if upcoming == nil { upcoming = takeNext() }
                 continue
             }
             locations[current.id] = nil
             switch result {
-            case let .success(summary):
+            case var .success(summary):
+                // Every row that was read gets a date: the document's, or the file's.
+                if summary.date == nil {
+                    summary.date = provider.metadata(for: place, reading: .fileDates).creationDate
+                }
                 summaries[current.id] = summary
                 status[current.id] = nil
             case let .failure(error):
@@ -136,12 +141,9 @@ public final class DocumentAnalysis {
 
     /// The next row off the queue, with its text already being got.
     private func takeNext() -> (id: FileItem.ID, url: URL, text: Task<String, Error>)? {
-        while !queue.isEmpty {
-            let id = queue.removeFirst()
-            guard let url = locations[id] else { continue }
-            let summarizer = summarizer
-            return (id, url, Task { try await summarizer.extractText(from: url) })
-        }
-        return nil
+        guard let id = queue.first, let url = locations[id] else { return nil }
+        queue.removeFirst()
+        let summarizer = summarizer
+        return (id, url, Task { try await summarizer.extractText(from: url) })
     }
 }

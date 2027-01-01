@@ -42,16 +42,13 @@ struct SystemMetadataTests {
         // Arrange
         let sandbox = try Sandbox()
         let photo = try writePhoto(takenAt: "2026:03:03 12:00:00", to: sandbox.url("photo.jpg"))
-        func stamp() -> String? {
-            provider.metadata(for: photo, reading: .exifDate).exifDate
-                .map { DateStamp.string(from: $0, pattern: "yyyy-MM-dd") }
-        }
+        func date() -> Date? { provider.metadata(for: photo, reading: .exifDate).exifDate }
 
         // Act / Assert: twice as it is, the second from what was kept.
-        #expect(stamp() == "2026-03-03")
-        #expect(stamp() == "2026-03-03")
+        #expect(date() == localNoon(2026, 3, 3))
+        #expect(date() == localNoon(2026, 3, 3))
         try writePhoto(takenAt: "2025:12:25 12:00:00", to: photo)
-        #expect(stamp() == "2025-12-25")
+        #expect(date() == localNoon(2025, 12, 25))
     }
 
     @Test("a file with no capture date has none, however often it is asked for")

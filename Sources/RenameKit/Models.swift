@@ -5,35 +5,59 @@ import Foundation
 public struct FileItem: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var url: URL {
-        didSet { (folder, originalName) = Self.parts(of: url) }
+        didSet { place = Place(url) }
     }
     /// The left-edge checkbox: an unchecked row is skipped by the rename.
     public var isEnabled: Bool
     /// A folder's name has no extension to keep: "v1.2" is all name.
     public let isFolder: Bool
 
-    /// The path of the folder the file is in, and its name there. Kept, not
-    /// taken from the URL each time: the plan needs both for every row on every
-    /// keystroke, and a URL works them out afresh when asked.
-    public private(set) var folder: String
-    public private(set) var originalName: String
+    /// Where the file is, in the pieces the plan needs for every row on every
+    /// keystroke. Kept, as a URL works its path out afresh each time it is
+    /// asked, and folding one with an accent in it costs more still.
+    private struct Place: Hashable {
+        /// The path of the folder the file is in, up to and including its "/".
+        let folder: String
+        let name: String
+        let folderKey: String
+        let key: String
+
+        init(_ url: URL) {
+            let path = url.deletingLastPathComponent().filePath
+            folder = path == "/" ? path : path + "/"
+            name = url.lastPathComponent
+            folderKey = folder.caseFolded
+            key = folderKey + name.caseFolded
+        }
+    }
+    private var place: Place
+
+    public var originalName: String { place.name }
 
     public init(url: URL, isFolder: Bool = false, isEnabled: Bool = true, id: UUID = UUID()) {
         self.id = id
         self.url = url
         self.isFolder = isFolder
         self.isEnabled = isEnabled
-        (folder, originalName) = Self.parts(of: url)
+        place = Place(url)
     }
 
-    private static func parts(of url: URL) -> (folder: String, name: String) {
-        (url.deletingLastPathComponent().filePath, url.lastPathComponent)
-    }
+    /// The file's path when it is called `name`: a sibling in the same folder,
+    /// or inside a folder there when `name` has a "/" ("Barclays/Statement.pdf",
+    /// from a Smart Name template that files into folders).
+    func path(renamedTo name: String) -> String { place.folder + name }
 
-    /// The file's path when it is called `name`: where `URL.renamed(to:)`
-    /// would put it, without building a URL.
-    func path(renamedTo name: String) -> String {
-        folder == "/" ? "/" + name : folder + "/" + name
+    /// The file's path, and the one it has when called `name`, as keys: two
+    /// paths with one key are one file (`String.caseFolded`).
+    var pathKey: String { place.key }
+    func pathKey(renamedTo name: String) -> String { place.folderKey + name.caseFolded }
+
+    /// A name this file has, or could be given, split at its extension. A
+    /// folder has none: "v1.2" isn't a "v1" of kind ".2".
+    func split(_ name: String) -> (base: String, ext: String) {
+        if isFolder { return (name, "") }
+        let ns = name as NSString
+        return (ns.deletingPathExtension, ns.pathExtension)
     }
 }
 
@@ -57,7 +81,7 @@ public struct RenameOptions: Sendable, Equatable, Codable {
     /// when Hide Extensions is on. The extension is only hidden, never removed —
     /// the real file keeps it — so this is a presentation concern. A folder has
     /// none to hide.
-    public func displayName(for name: String, isFolder: Bool = false) -> String {
+    public func displayName(for name: String, isFolder: Bool) -> String {
         hideExtension && !isFolder ? (name as NSString).deletingPathExtension : name
     }
 }
@@ -111,8 +135,8 @@ public struct DocumentSummary: Sendable, Equatable {
     /// is none of them.
     public var type: String?
     /// The date the document gives, or the file's creation date when it gives
-    /// none (decided when it is read, so the plan never goes to the disk).
-    /// Nil only when neither exists.
+    /// none (put in once it is read, so the plan never goes to the disk). Nil
+    /// only when neither exists.
     public var date: Date?
 
     public init(title: String, from: String? = nil, type: String? = nil, date: Date? = nil) {
@@ -140,7 +164,7 @@ public protocol FileMetadataProvider: Sendable {
 
 /// Why a row cannot be renamed — the original's "grey rows". An `Error` too, for
 /// what only comes to light as the name is made or the file is moved.
-public enum RenameIssue: Error, Equatable {
+public enum RenameIssue: LocalizedError, Equatable {
     /// Another file already exists with the proposed name.
     case collision
     /// Two rows in the batch resolve to the same name.
@@ -156,6 +180,22 @@ public enum RenameIssue: Error, Equatable {
     case hidden
     /// Matching the pattern against this name was stopped for taking too long.
     case tooSlow
+
+    public var errorDescription: String? { explanation }
+
+    /// Why a row can't be renamed, in words for the person: a grey row's
+    /// tooltip, a line in the alert, and a file Shortcuts left alone.
+    public var explanation: String {
+        switch self {
+        case .collision: return "A file with this name already exists."
+        case .duplicateResult: return "Another row would get this same name."
+        case .invalidName: return "This name is empty, or contains a “/” or a folder that can’t be made."
+        case .tooLong:
+            return "This name is too long. A name can have 255 characters, fewer with accents or emoji."
+        case .hidden: return "This name starts with a dot, which would hide the file in Finder."
+        case .tooSlow: return "This pattern takes too long to match against this name."
+        }
+    }
 }
 
 /// One row of the engine's output: the name a file would take, whether it
@@ -173,19 +213,12 @@ public struct PlannedRename: Identifiable, Sendable, Equatable {
     /// by an issue.
     public let willRename: Bool
     public let issue: RenameIssue?
+    /// The very path the plan found free.
+    let destination: String
 
-    public init(
-        id: UUID, url: URL, originalName: String, isFolder: Bool, isEnabled: Bool, proposedName: String,
-        willRename: Bool, issue: RenameIssue?
-    ) {
-        self.id = id
-        self.url = url
-        self.originalName = originalName
-        self.isFolder = isFolder
-        self.isEnabled = isEnabled
-        self.proposedName = proposedName
-        self.willRename = willRename
-        self.issue = issue
+    /// The move that carries this row out; only for one that will be renamed.
+    public var move: MoveOp {
+        MoveOp(from: url, to: URL(filePath: destination, directoryHint: .notDirectory))
     }
 }
 
@@ -213,24 +246,19 @@ extension URL {
         return path != "/" && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
-    /// Where the file at this URL lands when renamed to `name`: a sibling in
-    /// the same folder, or inside a folder there when `name` has a "/"
-    /// ("Barclays/Statement.pdf", from a Smart Name template that files into
-    /// folders). The one definition both the plan's collision checks and the
-    /// move itself use. Built from the name alone, as `appendingPathComponent`
-    /// may touch the disk to check for a folder; `appending(path:)` takes "/"
-    /// as a separator, where `appending(component:)` would encode it.
-    /// /documentation/foundation/url/appending(path:directoryhint:)
-    public func renamed(to name: String) -> URL {
-        deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
-    }
 }
 
 extension String {
     /// The same for every spelling of a name the disk takes as one file. Case
     /// folding, not lower case: APFS has "straße" and "STRASSE", or "σας" and
-    /// "ΣΑΣ", as one name. Plain ASCII, where the two agree, takes the quicker.
+    /// "ΣΑΣ", as one name. In plain ASCII the two agree, and it is folded by the
+    /// byte: `lowercased()` goes letter by letter through a name that has been
+    /// an `NSString`, which was a quarter of a Prepend plan.
     var caseFolded: String {
-        utf8.allSatisfy { $0 < 0x80 } ? lowercased() : folding(options: .caseInsensitive, locale: nil)
+        guard isASCII else { return folding(options: .caseInsensitive, locale: nil) }
+        return String(decoding: utf8.map { (0x41...0x5A).contains($0) ? $0 | 0x20 : $0 }, as: UTF8.self)
     }
+
+    /// Most names are, and need none of Unicode's care.
+    var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) }
 }

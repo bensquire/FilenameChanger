@@ -77,6 +77,17 @@ func proposedName(
     return row.proposedName
 }
 
+/// What is in the way of the single file `name` under `function`, if anything.
+func plannedIssue(
+    _ name: String,
+    _ function: RenameFunction,
+    options: RenameOptions = RenameOptions(),
+    provider: FakeMetadataProvider = FakeMetadataProvider()
+) -> RenameIssue? {
+    RenameEngine.plan(items: items([name]), function: function, options: options, provider: provider)
+        .first?.issue
+}
+
 /// A provider where the file `name` has been read by Smart Name as `summary`.
 func documentProvider(_ name: String, _ summary: DocumentSummary) -> FakeMetadataProvider {
     FakeMetadataProvider(metadataByName: [name: FileMetadata(document: summary)])

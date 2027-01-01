@@ -69,19 +69,14 @@ struct SmartFilingTests {
     @Test("a document can't be filed into something that is a file, and can into a folder")
     func filedOntoAFile() {
         // Arrange: "Acme Energy" is taken, by a file and then by a folder.
-        func issue(_ provider: FakeMetadataProvider) -> RenameIssue? {
-            RenameEngine.plan(
-                items: items(["scan.pdf"]), function: smartName("{from}/{title}"),
-                options: RenameOptions(hideExtension: true), provider: provider
-            ).first?.issue
-        }
+        let filed = smartName("{from}/{title}")
         var provider = documentProvider("scan.pdf", bill)
         // Act / Assert
         provider.existingNames = ["Acme Energy"]
-        #expect(issue(provider) == .collision)
+        #expect(plannedIssue("scan.pdf", filed, provider: provider) == .collision)
         provider.existingNames = []
         provider.folderNames = ["Acme Energy"]
-        #expect(issue(provider) == nil)
+        #expect(plannedIssue("scan.pdf", filed, provider: provider) == nil)
     }
 
     @Test(
@@ -117,11 +112,17 @@ struct SmartFilingTests {
 @MainActor
 @Suite("Smart Name on disk: filing into folders, and corrections")
 struct SmartFilingOnDiskTests {
-    private func makeModel(in sandbox: Sandbox, _ summaries: [String: DocumentSummary]) -> AppModel {
-        let model = makeTestModel(
-            provider: SystemFileMetadataProvider(), summarizer: FakeSummarizer(summaries: summaries),
-            storeIn: sandbox.url("store"))
+    /// A model with `names` added and read, each filed by who it is from.
+    private func makeModel(
+        in sandbox: Sandbox, _ summaries: [String: DocumentSummary], adding names: [String],
+        template: String = "{from}/{title}", moveItem: ((URL, URL) throws -> Void)? = nil
+    ) async -> AppModel {
+        let model = makeDiskModel(
+            in: sandbox, summarizer: FakeSummarizer(summaries: summaries), moveItem: moveItem)
         model.step.kind = .smartName
+        model.step.smartTemplate = template
+        model.add(urls: sandbox.urls(names))
+        await model.analysis.waitUntilIdle()
         return model
     }
 
@@ -129,11 +130,9 @@ struct SmartFilingOnDiskTests {
     func filingAndUndo() async throws {
         let sandbox = try Sandbox()
         sandbox.file("scan.pdf", contents: "the bill")
-        let model = makeModel(
-            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricity Bill", from: "Acme Energy")])
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: [sandbox.url("scan.pdf")])
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(
+            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricity Bill", from: "Acme Energy")],
+            adding: ["scan.pdf"])
         let undo = UndoManager()
 
         model.performRename(undoManager: undo)
@@ -151,11 +150,9 @@ struct SmartFilingOnDiskTests {
     @Test("a folder that already exists is used, and kept on undo")
     func existingFolderKept() async throws {
         let sandbox = try Sandbox(["Acme Energy/old.pdf", "scan.pdf"])
-        let model = makeModel(
-            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricity Bill", from: "Acme Energy")])
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: [sandbox.url("scan.pdf")])
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(
+            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricity Bill", from: "Acme Energy")],
+            adding: ["scan.pdf"])
         let undo = UndoManager()
 
         model.performRename(undoManager: undo)
@@ -169,22 +166,15 @@ struct SmartFilingOnDiskTests {
     func failedBatchRemovesFolders() async throws {
         let sandbox = try Sandbox(["a.pdf", "b.pdf"])
         var moves = 0
-        let model = makeTestModel(
-            provider: SystemFileMetadataProvider(),
-            summarizer: FakeSummarizer(summaries: [
-                "a.pdf": DocumentSummary(title: "One", from: "Acme"),
-                "b.pdf": DocumentSummary(title: "Two", from: "Bolt"),
-            ]),
-            storeIn: sandbox.url("store"),
-            moveItem: { from, to in
-                moves += 1
-                if moves == 2 { throw CocoaError(.fileWriteNoPermission) }
-                try FileManager.default.moveItem(at: from, to: to)
-            })
-        model.step.kind = .smartName
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: sandbox.urls(["a.pdf", "b.pdf"]))
-        await model.analysis.waitUntilIdle()
+        let summaries = [
+            "a.pdf": DocumentSummary(title: "One", from: "Acme"),
+            "b.pdf": DocumentSummary(title: "Two", from: "Bolt"),
+        ]
+        let model = await makeModel(in: sandbox, summaries, adding: ["a.pdf", "b.pdf"]) { from, to in
+            moves += 1
+            if moves == 2 { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.moveItem(at: from, to: to)
+        }
 
         model.performRename(undoManager: nil)
 
@@ -205,10 +195,7 @@ struct SmartFilingOnDiskTests {
         let sandbox = try Sandbox()
         sandbox.file("Acme", contents: "the file")
         sandbox.file("scan.pdf", contents: "the bill")
-        let model = makeModel(in: sandbox, nameBecomesFolder)
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: sandbox.urls(["scan.pdf", "Acme"]))
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(in: sandbox, nameBecomesFolder, adding: ["scan.pdf", "Acme"])
         let undo = UndoManager()
 
         // Act / Assert
@@ -226,10 +213,8 @@ struct SmartFilingOnDiskTests {
     func filedIntoOwnName() async throws {
         let sandbox = try Sandbox()
         sandbox.file("Acme", contents: "the bill")
-        let model = makeModel(in: sandbox, ["Acme": DocumentSummary(title: "Bill", from: "Acme")])
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: [sandbox.url("Acme")])
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(
+            in: sandbox, ["Acme": DocumentSummary(title: "Bill", from: "Acme")], adding: ["Acme"])
         let undo = UndoManager()
 
         model.performRename(undoManager: undo)
@@ -245,20 +230,13 @@ struct SmartFilingOnDiskTests {
         let sandbox = try Sandbox(["scan.pdf", "z.pdf"])
         sandbox.file("Acme", contents: "the file")
         var moves = 0
-        let model = makeTestModel(
-            provider: SystemFileMetadataProvider(),
-            summarizer: FakeSummarizer(
-                summaries: nameBecomesFolder.merging(["z.pdf": DocumentSummary(title: "Zed")]) { $1 }),
-            storeIn: sandbox.url("store"),
-            moveItem: { from, to in
-                moves += 1
-                if moves == 3 { throw CocoaError(.fileWriteUnknown) }
-                try FileManager.default.moveItem(at: from, to: to)
-            })
-        model.step.kind = .smartName
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: sandbox.urls(["Acme", "scan.pdf", "z.pdf"]))
-        await model.analysis.waitUntilIdle()
+        let summaries = nameBecomesFolder.merging(["z.pdf": DocumentSummary(title: "Zed")]) { $1 }
+        let model = await makeModel(in: sandbox, summaries, adding: ["Acme", "scan.pdf", "z.pdf"]) {
+            from, to in
+            moves += 1
+            if moves == 3 { throw CocoaError(.fileWriteUnknown) }
+            try FileManager.default.moveItem(at: from, to: to)
+        }
 
         // Act
         model.performRename(undoManager: nil)
@@ -273,10 +251,7 @@ struct SmartFilingOnDiskTests {
     @Test("a folder a rename made stays on undo when something has been put in it")
     func folderInUseIsKept() async throws {
         let sandbox = try Sandbox(["scan.pdf"])
-        let model = makeModel(in: sandbox, nameBecomesFolder)
-        model.step.smartTemplate = "{from}/{title}"
-        model.add(urls: [sandbox.url("scan.pdf")])
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(in: sandbox, nameBecomesFolder, adding: ["scan.pdf"])
         let undo = UndoManager()
         model.performRename(undoManager: undo)
         sandbox.file("Acme/mine.txt", contents: "MINE")
@@ -290,10 +265,9 @@ struct SmartFilingOnDiskTests {
     @Test("a corrected row is named from the correction, and a failed one can be named by hand")
     func correctionNamesTheRow() async throws {
         let sandbox = try Sandbox(["scan.pdf", "archive.zip"])
-        let model = makeModel(in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricty Bil")])
-        model.step.smartTemplate = "{title}"
-        model.add(urls: sandbox.urls(["scan.pdf", "archive.zip"]))
-        await model.analysis.waitUntilIdle()
+        let model = await makeModel(
+            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricty Bil")],
+            adding: ["scan.pdf", "archive.zip"], template: "{title}")
 
         model.analysis.correct(model.items[0].id, to: DocumentSummary(title: "Electricity Bill"))
         model.analysis.correct(model.items[1].id, to: DocumentSummary(title: "Photos 2025"))

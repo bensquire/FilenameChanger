@@ -87,13 +87,10 @@ public enum RenameEngine {
     public static func planOverride(
         name: String, for item: FileItem, provider: FileMetadataProvider
     ) -> PlannedRename {
-        var draft = Draft(item)
-        guard name != item.originalName else { return draft.row }
-        draft.propose(name, issue: validate(name))
-        if draft.isMover, !draft.isSameFile, provider.fileExists(atPath: draft.path) {
-            draft.issue = .collision
-        }
-        return draft.row
+        var drafts = [Draft(item)]
+        if name != item.originalName { drafts[0].propose(name, issue: validate(name)) }
+        flagCollisions(in: &drafts, provider: provider)
+        return drafts[0].row
     }
 
     // MARK: - Collision strategies
@@ -116,14 +113,14 @@ public enum RenameEngine {
 
         init(_ item: FileItem) {
             self.item = item
-            sourceKey = item.path(renamedTo: item.originalName).caseFolded
+            sourceKey = item.pathKey
         }
 
-        mutating func propose(_ name: String, issue: RenameIssue? = nil) {
+        mutating func propose(_ name: String, issue: RenameIssue?) {
             self.name = name
             self.issue = issue
             path = item.path(renamedTo: name)
-            destinationKey = path.caseFolded
+            destinationKey = item.pathKey(renamedTo: name)
         }
 
         /// Will be renamed, as far as is known.
@@ -145,7 +142,7 @@ public enum RenameEngine {
                 id: item.id, url: item.url, originalName: item.originalName, isFolder: item.isFolder,
                 isEnabled: item.isEnabled,
                 proposedName: name ?? item.originalName,
-                willRename: isMover && name != item.originalName, issue: issue)
+                willRename: isMover && name != item.originalName, issue: issue, destination: path)
         }
     }
 
@@ -153,7 +150,10 @@ public enum RenameEngine {
     /// held by a file that won't be moving away.
     private static func flagCollisions(in drafts: inout [Draft], provider: FileMetadataProvider) {
         let folders = neededFolders(drafts)
+        // Sized ahead, here and below: growing hashes every key again, which for
+        // paths with an accent in them was a third of the plan.
         var wanting: [String: [Int]] = [:]
+        wanting.reserveCapacity(drafts.count)
         for row in drafts.indices where drafts[row].isMover {
             wanting[drafts[row].destinationKey, default: []].append(row)
         }
@@ -169,11 +169,13 @@ public enum RenameEngine {
         // where going over the whole list for each took 2.9 s (release build).
         // (Chains and cycles resolve fine: their occupants are all movers.)
         // Disk existence is read once a row.
-        let vacating = Set(drafts.lazy.filter(\.isMover).map(\.sourceKey))
+        var vacating = Set<String>(minimumCapacity: drafts.count)
+        for draft in drafts where draft.isMover { vacating.insert(draft.sourceKey) }
+        var folderChecks = FolderChecks(provider: provider)
         var waiting: [String: [Int]] = [:]
         var blocked: [Int] = []
         for row in drafts.indices where drafts[row].isMover && !drafts[row].isSameFile {
-            var inTheWay = fileWhereFolderGoes(drafts[row], provider: provider)
+            var inTheWay = folderChecks.fileWhereFolderGoes(drafts[row])
             if inTheWay == nil, provider.fileExists(atPath: drafts[row].path) {
                 inTheWay = drafts[row].destinationKey
             }
@@ -194,7 +196,9 @@ public enum RenameEngine {
     /// another row or on disk, until it is free. A file the batch itself is
     /// moving counts as in the way too, rather than being numbered around.
     private static func makeUnique(_ drafts: inout [Draft], provider: FileMetadataProvider) {
-        let sources = Set(drafts.lazy.filter(\.item.isEnabled).map(\.sourceKey))
+        var sources = Set<String>(minimumCapacity: drafts.count)
+        for draft in drafts where draft.item.isEnabled { sources.insert(draft.sourceKey) }
+        var folderChecks = FolderChecks(provider: provider)
         var taken = neededFolders(drafts)
         // The last number given to each name, where the next row wanting it
         // starts: 2,000 files wanting one name plan in 20 ms, where counting
@@ -202,7 +206,10 @@ public enum RenameEngine {
         var lastNumber: [String: Int] = [:]
         for row in drafts.indices where drafts[row].isMover {
             func take(_ name: String) -> Bool {
-                drafts[row].propose(name)
+                // A number can take a name that only just fitted past the limit.
+                if name != drafts[row].name {
+                    drafts[row].propose(name, issue: isTooLong(name) ? .tooLong : nil)
+                }
                 let draft = drafts[row]
                 let isFree =
                     !taken.contains(draft.destinationKey)
@@ -212,20 +219,20 @@ public enum RenameEngine {
                 if isFree { taken.insert(draft.destinationKey) }
                 return isFree
             }
-            if fileWhereFolderGoes(drafts[row], provider: provider) != nil {
+            if folderChecks.fileWhereFolderGoes(drafts[row]) != nil {
                 drafts[row].issue = .collision  // a number on the file's name wouldn't help
                 continue
             }
             guard let name = drafts[row].name, !take(name) else { continue }
             let item = drafts[row].item
-            let (base, ext) = split(name, hideExtension: !item.isFolder)
+            let (base, ext) = item.split(name)
             func numbered(_ number: Int) -> String {
-                join(base: "\(base) \(number)", ext: ext, hideExtension: !item.isFolder)
+                join(base: "\(base) \(number)", ext: ext)
             }
             let key = drafts[row].destinationKey
             let last = lastNumber[key, default: 0]
             // Its own name may be one of those passed over: "same 2" stays so.
-            let own = split(item.originalName, hideExtension: !item.isFolder).base
+            let own = item.split(item.originalName).base
             if let number = Int(own.dropFirst(base.count + 1)), number >= 1, number <= last,
                 numbered(number).caseFolded == item.originalName.caseFolded,
                 take(numbered(number))
@@ -236,10 +243,6 @@ public enum RenameEngine {
             while !take(numbered(number)) { number += 1 }
             lastNumber[key] = number
         }
-        // A number can take a name that only just fitted past the limit.
-        for row in drafts.indices where drafts[row].isMover {
-            if let name = drafts[row].name, isTooLong(name) { drafts[row].issue = .tooLong }
-        }
     }
 
     /// The folders the rows are filed into, as keys: a name no file can take.
@@ -247,11 +250,28 @@ public enum RenameEngine {
         Set(drafts.lazy.filter(\.isMover).flatMap(\.folderPaths).map(\.caseFolded))
     }
 
-    /// The key of a file that is where this row needs a folder, if one is.
-    private static func fileWhereFolderGoes(_ draft: Draft, provider: FileMetadataProvider) -> String? {
-        draft.folderPaths.first {
-            provider.fileExists(atPath: $0) && !provider.isFolder(atPath: $0)
-        }?.caseFolded
+    /// Whether files stand where folders are needed. Each place is looked at
+    /// once a plan: 1,000 documents filed by sender go to a few folders, and a
+    /// look at one that exists takes 38 µs.
+    private struct FolderChecks {
+        let provider: FileMetadataProvider
+        /// Whether each place looked at is a file, by path.
+        private var known: [String: Bool] = [:]
+
+        init(provider: FileMetadataProvider) {
+            self.provider = provider
+        }
+
+        /// The key of a file that is where this row needs a folder, if one is.
+        mutating func fileWhereFolderGoes(_ draft: Draft) -> String? {
+            for path in draft.folderPaths {
+                let isFile =
+                    known[path] ?? (provider.fileExists(atPath: path) && !provider.isFolder(atPath: path))
+                known[path] = isFile
+                if isFile { return path.caseFolded }
+            }
+            return nil
+        }
     }
 
     // MARK: - Helpers
@@ -292,10 +312,9 @@ public enum RenameEngine {
             if step.isWaiting(for: context.metadata) { return nil }
             // Some functions (the word-splitting Change Case styles, Smart
             // Name) must never touch the extension, even when Hide Extensions
-            // is off. A folder has none: "v1.2" isn't a "v1" of kind ".2".
-            let hidesExtension =
-                (context.options.hideExtension || step.preservesExtension) && !item.isFolder
-            let (base, ext) = split(proposal.name, hideExtension: hidesExtension)
+            // is off.
+            let hidesExtension = context.options.hideExtension || step.preservesExtension
+            let (base, ext) = hidesExtension ? item.split(proposal.name) : (proposal.name, "")
             guard var newBase = try step.proposedBaseName(for: base, context: context) else { continue }
             if step.makesFolders {
                 var parts = newBase.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -309,7 +328,7 @@ public enum RenameEngine {
                 proposal.name = ""
                 return proposal
             }
-            proposal.name = join(base: newBase, ext: ext, hideExtension: hidesExtension)
+            proposal.name = join(base: newBase, ext: ext)
         }
         return proposal
     }
@@ -338,15 +357,8 @@ public enum RenameEngine {
         }
     }
 
-    private static func split(_ name: String, hideExtension: Bool) -> (base: String, ext: String) {
-        guard hideExtension else { return (name, "") }
-        let ns = name as NSString
-        return (ns.deletingPathExtension, ns.pathExtension)
-    }
-
-    private static func join(base: String, ext: String, hideExtension: Bool) -> String {
-        guard hideExtension, !ext.isEmpty else { return base }
-        return "\(base).\(ext)"
+    private static func join(base: String, ext: String) -> String {
+        ext.isEmpty ? base : "\(base).\(ext)"
     }
 }
 

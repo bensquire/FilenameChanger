@@ -64,6 +64,17 @@ func makeTestModel(
         moveItem: moveItem)
 }
 
+/// A model over the real files in `sandbox`, its presets and history beside them.
+@MainActor
+func makeDiskModel(
+    in sandbox: Sandbox, summarizer: DocumentSummarizer = FakeSummarizer(titles: [:]),
+    moveItem: ((URL, URL) throws -> Void)? = nil
+) -> AppModel {
+    makeTestModel(
+        provider: SystemFileMetadataProvider(), summarizer: summarizer, storeIn: sandbox.url("store"),
+        moveItem: moveItem)
+}
+
 /// A reader the tests control: what each file name says it is, or a
 /// failure, and a record of every file it was asked to read.
 actor FakeSummarizer: DocumentSummarizer {
@@ -86,7 +97,7 @@ actor FakeSummarizer: DocumentSummarizer {
         url.lastPathComponent
     }
 
-    func summarize(_ text: String, of url: URL) async throws -> DocumentSummary {
+    func summarize(_ text: String) async throws -> DocumentSummary {
         calls.append(text)
         guard let summary = summaries[text] else { throw DocumentText.Failure.noText }
         return summary

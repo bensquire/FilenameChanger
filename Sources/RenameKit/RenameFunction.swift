@@ -380,10 +380,7 @@ public enum RenameFunction: Sendable, Equatable, Codable {
     /// metadata, so the row must wait rather than be renamed without it:
     /// Smart Name before the file has been read.
     func isWaiting(for metadata: FileMetadata) -> Bool {
-        switch self {
-        case .smartName: return metadata.document == nil
-        default: return false
-        }
+        readsDocument && metadata.document == nil
     }
 
     /// The proposed name for the working string `base` (the name without its
@@ -485,26 +482,16 @@ public enum RenameFunction: Sendable, Equatable, Codable {
     private static let illegalCharacters = CharacterSet(charactersIn: #"/\:*?"<>|"#)
         .union(.controlCharacters)
 
-    /// Precompiled once, rather than recompiled on every `cleanUp` call.
-    /// `Regex` isn't `Sendable`, but matching against it is read-only and
-    /// reentrant, so sharing this immutable value across threads is safe.
-    nonisolated(unsafe) private static let whitespaceRun = /\s+/
-
     /// May empty the name (a base of only illegal characters); the engine
     /// flags an emptied name as invalid, as it does for every function.
     private static func cleanUp(_ base: String, config: CleanUpConfig) -> String {
-        func removingIllegal(_ text: String) -> String {
-            config.removeIllegal ? text.components(separatedBy: illegalCharacters).joined() : text
-        }
-        var result = base
-        // Once before, as a tab or a line break is a space to collapse as well
-        // as a character to remove; and once after, for the gap a removed
-        // character leaves: "Report : final" has two spaces without its ":".
-        if config.collapseWhitespace { result = collapsingWhitespace(result) }
-        result = removingIllegal(result)
-        if config.collapseWhitespace { result = collapsingWhitespace(result) }
+        let unwanted = config.removeIllegal ? illegalCharacters : CharacterSet()
+        var result =
+            config.collapseWhitespace
+            ? collapsingWhitespace(base, removing: unwanted) : removing(unwanted, from: base)
         if config.replaceSpaces {
-            result = result.replacingOccurrences(of: " ", with: removingIllegal(config.spaceReplacement))
+            result = result.replacingOccurrences(
+                of: " ", with: removing(unwanted, from: config.spaceReplacement))
         }
         if config.removeDiacritics {
             result = result.folding(
@@ -652,7 +639,8 @@ public enum RenameFunction: Sendable, Equatable, Codable {
         " -_.,/".contains(character)
     }
 
-    /// See `whitespaceRun` for why sharing a `Regex` is safe.
+    /// Compiled once. `Regex` isn't `Sendable`, but matching against it is
+    /// read-only and reentrant, so sharing these across threads is safe.
     nonisolated(unsafe) private static let smartNameToken = /\{(date|title|name|from|type)\}/
     nonisolated(unsafe) private static let pathSeparator = /[\/:]/
 
@@ -667,14 +655,27 @@ public enum RenameFunction: Sendable, Equatable, Codable {
     /// path separator, and Finder's display of one) become "-", whitespace runs
     /// one space, and characters that don't show are dropped.
     static func fileSafe(_ text: String) -> String {
-        let spaced = collapsingWhitespace(text.replacing(pathSeparator, with: "-"))
-        return collapsingWhitespace(spaced.components(separatedBy: unseenCharacters).joined())
+        collapsingWhitespace(text.replacing(pathSeparator, with: "-"), removing: unseenCharacters)
     }
 
-    /// Runs of whitespace as one space, trimmed at both ends. Shared by Clean
-    /// Up and Smart Name.
+    /// `text` without the `unwanted` characters, and its whitespace collapsed:
+    /// before they go, as a tab or a line break is a space as well as a
+    /// character to remove, and again after, for the gap one leaves ("Report :
+    /// final" has two spaces without its ":"). Shared by Clean Up and Smart Name.
+    private static func collapsingWhitespace(_ text: String, removing unwanted: CharacterSet) -> String {
+        let collapsed = collapsingWhitespace(text)
+        let kept = removing(unwanted, from: collapsed)
+        return kept == collapsed ? kept : collapsingWhitespace(kept)
+    }
+
+    /// Runs of whitespace as one space, trimmed at both ends. Split and joined,
+    /// not a `Regex`, which took 16 µs a name to this one's 6.
     private static func collapsingWhitespace(_ text: String) -> String {
-        text.replacing(whitespaceRun, with: " ").trimmingCharacters(in: .whitespaces)
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func removing(_ unwanted: CharacterSet, from text: String) -> String {
+        text.components(separatedBy: unwanted).joined()
     }
 }
 

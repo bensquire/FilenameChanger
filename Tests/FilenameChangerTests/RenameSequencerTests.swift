@@ -3,21 +3,19 @@ import Testing
 
 @testable import RenameKit
 
+private func u(_ path: String) -> URL { URL(filePath: "/d/\(path)") }
+private func op(_ from: String, _ to: String) -> MoveOp { MoveOp(from: u(from), to: u(to)) }
+
 /// The pure ordering of a rename batch: shifts need only reordering, cycles
 /// (swaps, rotations) need a move through a temporary name. No file system.
 @Suite("RenameSequencer: safe ordering of chained renames")
 struct RenameSequencerTests {
-    private let dir = URL(fileURLWithPath: "/d")
-    private func u(_ name: String) -> URL { dir.appendingPathComponent(name) }
-    private func op(_ from: String, _ to: String) -> MoveOp {
-        MoveOp(from: u(from), to: u(to))
-    }
     /// A deterministic temp name so the expected sequence is stable.
     private func ordered(_ moves: [MoveOp]) -> [MoveOp] {
         var counter = 0
         return RenameSequencer.ordered(moves) { _ in
             defer { counter += 1 }
-            return self.u("TMP\(counter)")
+            return u("TMP\(counter)")
         }
     }
 
@@ -81,28 +79,25 @@ struct RenameSequencerTests {
 
 @Suite("MoveTrail: where files are after a batch")
 struct MoveTrailTests {
-    private func u(_ path: String) -> URL { URL(filePath: "/d/\(path)") }
-    private func trail(_ moves: [(String, String)]) -> MoveTrail {
-        MoveTrail(moves.map { MoveOp(from: u($0), to: u($1)) })
-    }
-
     @Test("each file of a swap is followed through its own moves")
     func swap() {
-        let trail = trail([("a", "TMP"), ("b", "a"), ("TMP", "b")])
+        let trail = MoveTrail([op("a", "TMP"), op("b", "a"), op("TMP", "b")])
         #expect(trail.location(of: u("a")) == u("b"))
         #expect(trail.location(of: u("b")) == u("a"))
     }
 
     @Test("a file goes with the folders it is in, and keeps its own new name")
     func folders() {
-        let trail = trail([("Dir/Sub/a", "Dir/Sub/x-a"), ("Dir/Sub", "Dir/x-Sub"), ("Dir", "x-Dir")])
+        let trail = MoveTrail([
+            op("Dir/Sub/a", "Dir/Sub/x-a"), op("Dir/Sub", "Dir/x-Sub"), op("Dir", "x-Dir"),
+        ])
         #expect(trail.location(of: u("Dir/Sub/a")) == u("x-Dir/x-Sub/x-a"))
         #expect(trail.location(of: u("Dir/Sub/b")) == u("x-Dir/x-Sub/b"))
     }
 
     @Test("a file no move touches stays where it is, even beside a folder of a longer name")
     func untouched() {
-        let trail = trail([("Dir", "x-Dir")])
+        let trail = MoveTrail([op("Dir", "x-Dir")])
         #expect(trail.location(of: u("Dir 2/a")) == u("Dir 2/a"))
     }
 }

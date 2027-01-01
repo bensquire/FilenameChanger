@@ -11,8 +11,8 @@ public protocol DocumentSummarizer: Sendable {
     var availability: ModelAvailability { get }
     /// The text the file shows: slow for a scan (OCR), but needs no model.
     func extractText(from url: URL) async throws -> String
-    /// Ask the model about `text`, read from the file at `url`.
-    func summarize(_ text: String, of url: URL) async throws -> DocumentSummary
+    /// Ask the model about `text`, which it may not find a date in.
+    func summarize(_ text: String) async throws -> DocumentSummary
 }
 
 /// Whether Smart Name can run on this Mac, and if not, what the person can do.
@@ -58,7 +58,7 @@ public struct AppleIntelligenceSummarizer: DocumentSummarizer {
 
     /// Off the main actor, explicitly: the model's answer is slow.
     @concurrent
-    public func summarize(_ text: String, of url: URL) async throws -> DocumentSummary {
+    public func summarize(_ text: String) async throws -> DocumentSummary {
         let facts: DocumentFacts
         do {
             facts = try await ask(about: text)
@@ -73,9 +73,7 @@ public struct AppleIntelligenceSummarizer: DocumentSummarizer {
         return DocumentSummary(
             title: String(title.prefix(80)), from: from.isEmpty ? nil : String(from.prefix(60)),
             type: facts.type.name,
-            // The document's own date, else the file's: every read row gets one.
-            date: Self.date(from: facts.date)
-                ?? (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate)
+            date: Self.date(from: facts.date))
     }
 
     private func ask(about text: String) async throws -> DocumentFacts {

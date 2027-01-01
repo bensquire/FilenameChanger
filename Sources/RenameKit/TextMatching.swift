@@ -184,7 +184,7 @@ extension String {
     /// With each letter and its accents as one character where there is one.
     /// Plain ASCII, which most names are, is that already.
     fileprivate var composed: String {
-        utf8.allSatisfy { $0 < 0x80 } ? self : precomposedStringWithCanonicalMapping
+        isASCII ? self : precomposedStringWithCanonicalMapping
     }
 }
 

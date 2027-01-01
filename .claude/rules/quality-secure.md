@@ -50,7 +50,7 @@ try FileManager.default.moveItem(at: from, to: to)
 **Correct:**
 
 ```swift
-let ordered = RenameSequencer.ordered(moves)       // chains and swaps via a temp name
-let outcome = apply(ordered.map(FileMover.Step.move), undoManager: undoManager, actionName: "Rename")
+let moves = RenameSequencer.ordered(actions.map(\.move))       // chains and swaps via a temp name
+let outcome = apply(moves.map(FileMover.Step.move), undoManager: undoManager)
 // moveExclusively refuses an existing destination; a failure rolls the batch back
 ```

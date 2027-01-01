@@ -14,18 +14,11 @@ import Testing
 struct RenameOnDiskTests {
     /// The real `SystemFileMetadataProvider` and move, so this is the path
     /// the Rename button takes.
-    private func makeModel(
-        in sandbox: Sandbox, moveItem: ((URL, URL) throws -> Void)? = nil
-    ) -> AppModel {
-        makeTestModel(
-            provider: SystemFileMetadataProvider(), storeIn: sandbox.url("store"), moveItem: moveItem)
-    }
-
     @Test("Prepend actually renames the files on disk")
     func performRenameMovesFiles() throws {
         // Arrange: three real files, a model pointed at them, Prepend "2026-".
         let sandbox = try Sandbox(["a.txt", "b.txt", "c.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt", "b.txt", "c.txt"]))
         model.step.kind = .prepend
         model.step.prependText = "2026-"
@@ -47,7 +40,7 @@ struct RenameOnDiskTests {
     @Test("Undo moves the whole batch back")
     func undoRestoresOriginalNames() throws {
         let sandbox = try Sandbox(["a.txt", "b.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt", "b.txt"]))
         model.step.kind = .prepend
         model.step.prependText = "x-"
@@ -71,7 +64,7 @@ struct RenameOnDiskTests {
     @Test("renameSingle renames one file and records history")
     func renameSingleMovesOneFile() throws {
         let sandbox = try Sandbox(["a.txt", "b.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt", "b.txt"]))
         let id = model.items[0].id
 
@@ -87,7 +80,7 @@ struct RenameOnDiskTests {
     @Test("renameSingle refuses a name that is already taken")
     func renameSingleRefusesCollision() throws {
         let sandbox = try Sandbox(["a.txt", "b.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt"]))
 
         let ok = model.renameSingle(model.items[0].id, to: "b.txt", undoManager: nil)
@@ -100,7 +93,7 @@ struct RenameOnDiskTests {
     @Test("renameSingle refuses an invalid name and reports it")
     func renameSingleRefusesInvalid() throws {
         let sandbox = try Sandbox(["a.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["a.txt"]))
 
         let ok = model.renameSingle(model.items[0].id, to: "a/b.txt", undoManager: nil)
@@ -115,7 +108,7 @@ struct RenameOnDiskTests {
         // "report.txt" already exists, so renaming draft → report must be skipped;
         // both files stay as they are.
         let sandbox = try Sandbox(["draft.txt", "report.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["draft.txt"]))
         model.step.kind = .replaceFirst
         model.step.findText = "draft"
@@ -136,7 +129,7 @@ struct RenameOnDiskTests {
         let sandbox = try Sandbox(["draft.txt", "report.txt"])
         sandbox.file("draft.txt", contents: "SOURCE")
         sandbox.file("report.txt", contents: "PRECIOUS")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["draft.txt"]))
         model.step.kind = .replaceFirst
         model.step.findText = "draft"
@@ -155,7 +148,7 @@ struct RenameOnDiskTests {
         let sandbox = try Sandbox(["2.txt", "1.txt"])
         sandbox.file("2.txt", contents: "TWO")
         sandbox.file("1.txt", contents: "ONE")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["2.txt", "1.txt"]))
         model.step.kind = .sequence
         model.step.sequence = SequenceConfig(placement: .replaceAll, digits: 1, start: 1, sort: .custom)
@@ -177,7 +170,7 @@ struct RenameOnDiskTests {
         sandbox.file("1.txt", contents: "A")
         sandbox.file("2.txt", contents: "B")
         sandbox.file("3.txt", contents: "C")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["1.txt", "2.txt", "3.txt"]))
         model.step.kind = .sequence
         model.step.sequence = SequenceConfig(placement: .replaceAll, digits: 1, start: 2, sort: .custom)
@@ -196,7 +189,7 @@ struct RenameOnDiskTests {
         let sandbox = try Sandbox(["2.txt", "1.txt"])
         sandbox.file("2.txt", contents: "TWO")
         sandbox.file("1.txt", contents: "ONE")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["2.txt", "1.txt"]))
         model.step.kind = .sequence
         model.step.sequence = SequenceConfig(placement: .replaceAll, digits: 1, start: 1, sort: .custom)
@@ -218,7 +211,7 @@ struct RenameOnDiskTests {
         // or lose the file.
         let sandbox = try Sandbox(["photo.txt"])
         sandbox.file("photo.txt", contents: "PIXELS")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["photo.txt"]))
         model.step.kind = .changeCase
         model.step.textCase = .upper
@@ -236,7 +229,7 @@ struct RenameOnDiskTests {
         // move through, then fails b's (forcing a rollback) and a's move back.
         let sandbox = try Sandbox(["a.txt", "b.txt"])
         var moves = 0
-        let model = makeModel(in: sandbox) {
+        let model = makeDiskModel(in: sandbox) {
             from, to in
             moves += 1
             guard moves == 1 else { throw CocoaError(.fileWriteUnknown) }
@@ -266,7 +259,7 @@ struct RenameOnDiskTests {
         let sandbox = try Sandbox()
         sandbox.file("Trip/a.txt", contents: "A")
         sandbox.file("Trip/b.txt", contents: "B")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(order))
         let unticked = try #require(model.items.first { $0.originalName == "b.txt" })
         model.setEnabled(false, for: unticked.id)
@@ -295,7 +288,7 @@ struct RenameOnDiskTests {
         // Arrange: "2026-10-27 " takes the long name to 260 characters.
         let long = String(repeating: "n", count: 245) + ".txt"
         let sandbox = try Sandbox(["a.txt", long])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls([long, "a.txt"]))
         model.step.prependText = "2026-10-27 "
 
@@ -313,14 +306,14 @@ struct RenameOnDiskTests {
         arguments: [("n", 255), ("é", 127), ("😀", 127)])
     func longestNameOnDisk(character: String, most: Int) throws {
         let sandbox = try Sandbox(["a"])
-        let longest = sandbox.url(String(repeating: character, count: most))
+        let longest = String(repeating: character, count: most)
 
         #expect(throws: (any Error).self) {
             try FileMover.moveExclusively(
-                from: sandbox.url("a"), to: sandbox.url(String(repeating: character, count: most + 1)))
+                from: sandbox.url("a"), to: sandbox.url(longest + character))
         }
-        try FileMover.moveExclusively(from: sandbox.url("a"), to: longest)
-        #expect(FileManager.default.fileExists(atPath: longest.filePath))
+        try FileMover.moveExclusively(from: sandbox.url("a"), to: sandbox.url(longest))
+        #expect(sandbox.exists(longest))
     }
 
     @Test("a link whose target has gone still has its name, so a rename onto it is flagged")
@@ -328,7 +321,7 @@ struct RenameOnDiskTests {
         let sandbox = try Sandbox(["draft.txt"])
         try FileManager.default.createSymbolicLink(
             atPath: sandbox.url("report.txt").filePath, withDestinationPath: "/nowhere")
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: [sandbox.url("draft.txt")])
         model.step.kind = .replaceFirst
         model.step.findText = "draft"
@@ -346,7 +339,7 @@ struct RenameOnDiskTests {
         sandbox.directory("Tool.app/Contents")
         try FileManager.default.createSymbolicLink(
             at: sandbox.url("link.d"), withDestinationURL: sandbox.url("v1.2"))
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: sandbox.urls(["v1.2", "link.d", "Tool.app", "v1.2.txt"]))
         model.step.kind = .append
         model.step.appendText = "-old"
@@ -363,7 +356,7 @@ struct RenameOnDiskTests {
     @Test("a file whose folder has gone just fails: no folder is made for it")
     func vanishedFolderIsNotRemade() throws {
         let sandbox = try Sandbox(["Trip/a.txt"])
-        let model = makeModel(in: sandbox)
+        let model = makeDiskModel(in: sandbox)
         model.add(urls: [sandbox.url("Trip/a.txt")])
         model.step.prependText = "x-"
         try FileManager.default.removeItem(at: sandbox.url("Trip"))
@@ -452,7 +445,7 @@ struct BlockedUndoTests {
     init() throws {
         sandbox = try Sandbox()
         sandbox.file("a.txt", contents: "A")
-        model = makeTestModel(provider: SystemFileMetadataProvider(), storeIn: sandbox.url("store"))
+        model = makeDiskModel(in: sandbox)
         model.add(urls: [sandbox.url("a.txt")])
         model.step.prependText = "x-"
         undo.groupsByEvent = false  // each rename its own undo, as each click is

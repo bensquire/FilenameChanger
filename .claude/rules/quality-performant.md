@@ -13,7 +13,7 @@ paths: ["Sources/RenameKit/**/*.swift", "Sources/RenameApp/AppModel.swift", "Sou
 The cost is in one place: the live plan. `AppModel.plan` reruns
 `RenameEngine.plan` on every change to a parameter, so every keystroke in a
 Find field plans every file in the list. Measured on 1 January 2027, release
-build: a Prepend plan takes 9 ms for 1,000 files and 90 ms for 10,000, most of
+build: a Prepend plan takes 6 ms for 1,000 files and 60 ms for 10,000, most of
 it asking the disk whether each new name is taken. The engine keeps that cost
 down where it is decided:
 
