@@ -43,7 +43,6 @@ $D pick "Rename function" Prepend
 $D type Text "2026 - "       # rows read: [x] IMG_0001 -> 2026 - IMG_0001
 $D press Rename
 $D files                     # 2026 - IMG_0001.JPG …
-$D menu Edit Undo            # takes back the typing (see Gotchas)
 $D menu Edit Undo            # takes back the rename
 $D files                     # IMG_0001.JPG …
 $D ss after-undo             # then Read the PNG it prints
@@ -93,10 +92,10 @@ The `workflow-hand-over-for-trial` rule says what to tell the user.
 - **Keystrokes go to whichever app is in front.** `type` and `menu` bring the
   app forward and refuse if its window isn't on screen (another Space); `type`
   checks again in the script that sends the keys, then reads the field back.
-- **Undo takes back typing before a rename.** Pressing controls through
+- **Undo goes to the text field first.** Pressing controls through
   Accessibility doesn't move focus, so after `type` the field still has it, and
-  the first `menu Edit Undo` undoes the typing. Undo again, and check with
-  `files`.
+  `menu Edit Undo` takes back anything typed since the last rename before the
+  rename itself. Check with `files`.
 - **AXPress on a menu bar item does nothing.** It reports success, but the
   closed menu never validates the item. `menu` clicks through System Events.
 - **A pop-up leaves a hidden 500 × 500 window behind** that screenshots blank

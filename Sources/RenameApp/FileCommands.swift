@@ -1,11 +1,23 @@
+import AppKit
 import SwiftUI
 
-/// What File ▸ Rename needs from the window, published by `ContentView`: its
-/// undo manager, which the batch registers with. A value, not a closure, so
+/// What Rename needs from the window, published by `ContentView` for the File
+/// menu: its undo manager, which the batch registers with. A value, not a closure, so
 /// the menu updates only when it changes.
 /// /documentation/swiftui/view/focusedscenevalue(_:_:)
 struct RenameTarget: Equatable {
     let undoManager: UndoManager?
+
+    /// Rename the files, and have the next ⌘Z put them back. A text field keeps
+    /// an undo of its own while it has the cursor, and ⌘Z goes there first: it
+    /// emptied the field and left the files renamed. So a rename settles what
+    /// was typed before it.
+    @MainActor func rename(_ model: AppModel) {
+        if let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.undoManager !== undoManager {
+            field.undoManager?.removeAllActions()
+        }
+        model.performRename(undoManager: undoManager)
+    }
 }
 
 extension FocusedValues {
@@ -33,7 +45,7 @@ public struct FileCommands: Commands {
                 .disabled(model.items.isEmpty)
             Divider()
             Button("Rename") {
-                if let renameTarget { model.performRename(undoManager: renameTarget.undoManager) }
+                renameTarget?.rename(model)
             }
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(renameTarget == nil)
