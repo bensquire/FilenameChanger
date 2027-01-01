@@ -100,6 +100,36 @@ struct TextFunctionTests {
         #expect(result == "shot-0291.jpg")
     }
 
+    @Test(
+        "a pattern that would take hours is stopped and the row says so; the others aren't blamed",
+        arguments: [
+            (RenameFunction.regex(pattern: "(a+)+b", template: "x"), "aab.txt"),
+            (.wildcard(find: "a*a*a*a*a*a*a*a*b", with: "x"), "aaaaaaaab.txt"),
+        ])
+    func slowPatternIsStopped(function: RenameFunction, quick: String) {
+        // Arrange: a name with no "b", which has the pattern try every way of
+        // splitting its a's, and after it one that matches at once and one that
+        // doesn't match.
+        let slow = String(repeating: "a", count: 200) + ".txt"
+        // Act
+        let plan = RenameEngine.plan(
+            items: items([slow, quick, "IMG.holiday.jpg"]), steps: [function], options: RenameOptions(),
+            provider: FakeMetadataProvider(), allowance: MatchingAllowance(.milliseconds(50)))
+        // Assert
+        #expect(plan.map(\.issue) == [.tooSlow, nil, nil])
+        #expect(plan.map(\.proposedName) == [slow, "x.txt", "IMG.holiday.jpg"])
+    }
+
+    @Test("an ordinary match needs no allowance at all")
+    func ordinaryMatchIsNotTimed() {
+        let plan = RenameEngine.plan(
+            items: items(["IMG_0042.jpg", "holiday notes.txt"]),
+            steps: [.regex(pattern: #"IMG_(\d+)"#, template: "$1")],
+            options: RenameOptions(), provider: FakeMetadataProvider(), allowance: MatchingAllowance(.zero))
+        #expect(plan.map(\.proposedName) == ["0042.jpg", "holiday notes.txt"])
+        #expect(plan.allSatisfy { $0.issue == nil })
+    }
+
     @Test("an invalid regex skips the row rather than throwing")
     func regexInvalidSkips() {
         let result = proposedName("photo.jpg", .regex(pattern: "(", template: "x"))

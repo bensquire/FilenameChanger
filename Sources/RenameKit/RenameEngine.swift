@@ -22,11 +22,13 @@ public enum RenameEngine {
     /// Name, then Clean Up, then Change Case. A step that doesn't match a row
     /// (a Replace with nothing to find) leaves the name as it is for the next
     /// step, so a row is skipped only when the chain changes nothing.
+    /// `allowance` is how long slow patterns may take over the whole list.
     public static func plan(
         items: [FileItem],
         steps: [RenameFunction],
         options: RenameOptions,
-        provider: FileMetadataProvider
+        provider: FileMetadataProvider,
+        allowance: MatchingAllowance = MatchingAllowance()
     ) -> [PlannedRename] {
         // Metadata is a disk + ImageIO read per file, and the plan reruns on
         // every keystroke: read only when a step uses it, and once per file,
@@ -51,12 +53,17 @@ public enum RenameEngine {
         var sequenceIndex = 0
         for row in drafts.indices where drafts[row].item.isEnabled {
             let item = drafts[row].item
-            let context = ItemContext(index: sequenceIndex, metadata: metadata(for: item), options: options)
+            let context = ItemContext(
+                index: sequenceIndex, metadata: metadata(for: item), options: options, allowance: allowance)
             sequenceIndex += 1
-            guard let proposal = chainedName(item, steps: steps, context: context),
-                proposal.path != item.originalName
-            else { continue }
-            drafts[row].propose(proposal.path, issue: proposal.issue(renaming: item.originalName))
+            do {
+                guard let proposal = try chainedName(item, steps: steps, context: context),
+                    proposal.path != item.originalName
+                else { continue }
+                drafts[row].propose(proposal.path, issue: proposal.issue(renaming: item.originalName))
+            } catch {
+                drafts[row].issue = error
+            }
         }
 
         // Pass two: what stands in each name's way.
@@ -277,9 +284,9 @@ public enum RenameEngine {
     /// The folders a step files into are set apart as it makes them, so the
     /// steps after it work on the name alone, and a "/" any other step makes
     /// stays an invalid name.
-    private static func chainedName(_ item: FileItem, steps: [RenameFunction], context: ItemContext)
-        -> Proposal?
-    {
+    private static func chainedName(
+        _ item: FileItem, steps: [RenameFunction], context: ItemContext
+    ) throws(RenameIssue) -> Proposal? {
         var proposal = Proposal(name: item.originalName)
         for step in steps {
             if step.isWaiting(for: context.metadata) { return nil }
@@ -289,7 +296,7 @@ public enum RenameEngine {
             let hidesExtension =
                 (context.options.hideExtension || step.preservesExtension) && !item.isFolder
             let (base, ext) = split(proposal.name, hideExtension: hidesExtension)
-            guard var newBase = step.proposedBaseName(for: base, context: context) else { continue }
+            guard var newBase = try step.proposedBaseName(for: base, context: context) else { continue }
             if step.makesFolders {
                 var parts = newBase.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
                 newBase = parts.removeLast()
