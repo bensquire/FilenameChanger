@@ -330,6 +330,9 @@ public enum RenameEngine {
             }
             proposal.name = join(base: newBase, ext: ext)
         }
+        // Filed there already: a second rename put the bill in "Acme Energy"
+        // into an "Acme Energy" inside it.
+        proposal.folders.removeFirst(item.depth(in: proposal.folders))
         return proposal
     }
 

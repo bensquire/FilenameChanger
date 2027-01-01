@@ -52,6 +52,16 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     var pathKey: String { place.key }
     func pathKey(renamedTo name: String) -> String { place.folderKey + name.caseFolded }
 
+    /// How many of `folders`, outermost first, the file is in already: both of
+    /// "Acme Energy", "Bill" for one in "Acme Energy/Bill", the first for one in
+    /// "Acme Energy".
+    func depth(in folders: [String]) -> Int {
+        let innermost = folders.indices.last { last in
+            place.folderKey.hasSuffix("/\(folders[...last].joined(separator: "/").caseFolded)/")
+        }
+        return innermost.map { $0 + 1 } ?? 0
+    }
+
     /// A name this file has, or could be given, split at its extension. A
     /// folder has none: "v1.2" isn't a "v1" of kind ".2".
     func split(_ name: String) -> (base: String, ext: String) {
