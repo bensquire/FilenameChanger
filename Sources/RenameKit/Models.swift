@@ -137,6 +137,8 @@ public enum RenameIssue: Error, Equatable {
     /// The proposed name starts with a dot and the file's own doesn't, so the
     /// file would vanish from Finder.
     case hidden
+    /// Matching the pattern against this name was stopped for taking too long.
+    case tooSlow
 }
 
 /// One row of the engine's output: the name a file would take, whether it

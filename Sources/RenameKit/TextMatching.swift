@@ -1,4 +1,36 @@
 import Foundation
+import Synchronization
+
+/// How long a plan may spend on slow patterns, shared by all its rows. Some
+/// patterns try every way of splitting a name: `(a+)+b` against 28 a's took
+/// 16 s, on the main thread, and twice as long for each letter more. Time a
+/// slow match takes comes out of this. Once it has run out a match is stopped
+/// as soon as it shows itself to be slow, and once as much again has gone that
+/// way no more are started, so a list of any length is planned within half a
+/// second.
+public final class MatchingAllowance: Sendable {
+    /// How long a match may take before it counts as slow. An ordinary one is
+    /// over in a few microseconds.
+    static let patience = Duration.milliseconds(1)
+
+    private let total: Duration
+    private let spent = Mutex(Duration.zero)
+
+    public init(_ total: Duration = .milliseconds(200)) {
+        self.total = total
+    }
+
+    /// Take `time` from what is left; false when that is all of it.
+    func spend(_ time: Duration) -> Bool {
+        spent.withLock { spent in
+            spent += time
+            return spent < total
+        }
+    }
+
+    /// Spent twice over: matches aren't worth starting.
+    var isOverdrawn: Bool { spent.withLock { $0 > total * 2 } }
+}
 
 /// Literal, wildcard and regular-expression matching for the replace
 /// functions. Each returns `nil` when there is no match, so the engine can
@@ -37,23 +69,26 @@ enum TextMatching {
     }
 
     static func replaceWildcard(
-        in base: String, pattern: String, with replacement: String, ignoreCase: Bool
-    ) -> String? {
+        in base: String, pattern: String, with replacement: String, ignoreCase: Bool,
+        allowance: MatchingAllowance
+    ) throws(RenameIssue) -> String? {
         guard !pattern.isEmpty else { return nil }
         let regexPattern = wildcardToRegex(pattern)
         // The replacement is literal here (wildcards have no capture groups),
         // so escape any `$` so it is not read as a back-reference.
         let template = NSRegularExpression.escapedTemplate(for: replacement)
-        return replaceFirstMatch(
-            in: base, pattern: regexPattern, template: template, ignoreCase: ignoreCase)
+        return try replaceFirstMatch(
+            in: base, pattern: regexPattern, template: template, ignoreCase: ignoreCase,
+            allowance: allowance)
     }
 
     static func replaceRegex(
-        in base: String, pattern: String, template: String, ignoreCase: Bool
-    ) -> String? {
+        in base: String, pattern: String, template: String, ignoreCase: Bool,
+        allowance: MatchingAllowance
+    ) throws(RenameIssue) -> String? {
         guard !pattern.isEmpty else { return nil }
-        return replaceFirstMatch(
-            in: base, pattern: pattern, template: template, ignoreCase: ignoreCase)
+        return try replaceFirstMatch(
+            in: base, pattern: pattern, template: template, ignoreCase: ignoreCase, allowance: allowance)
     }
 
     // MARK: - Private
@@ -94,8 +129,9 @@ enum TextMatching {
     }
 
     private static func replaceFirstMatch(
-        in base: String, pattern: String, template: String, ignoreCase: Bool
-    ) -> String? {
+        in base: String, pattern: String, template: String, ignoreCase: Bool,
+        allowance: MatchingAllowance
+    ) throws(RenameIssue) -> String? {
         var options: NSRegularExpression.Options = []
         if ignoreCase { options.insert(.caseInsensitive) }
         // An "é" typed is one character and one in a file's name may be two, an
@@ -104,10 +140,43 @@ enum TextMatching {
         let base = base.composed
         guard let regex = compiledRegex(pattern.composed, options: options) else { return nil }
         let ns = base as NSString
-        let full = NSRange(location: 0, length: ns.length)
-        guard let match = regex.firstMatch(in: base, range: full) else { return nil }
+        guard let match = try firstMatch(of: regex, in: base, allowance: allowance) else { return nil }
         let replacement = regex.replacementString(for: match, in: base, offset: 0, template: template)
         return ns.replacingCharacters(in: match.range, with: replacement)
+    }
+}
+
+extension TextMatching {
+    /// `NSRegularExpression.firstMatch`, but stopped when the allowance runs
+    /// out. `reportProgress` calls back at each place in the text a match is
+    /// tried from, and about every 0.2 ms within one (measured, macOS 27.0.1).
+    /// /documentation/foundation/nsregularexpression/matchingoptions/reportprogress
+    private static func firstMatch(
+        of regex: NSRegularExpression, in text: String, allowance: MatchingAllowance
+    ) throws(RenameIssue) -> NSTextCheckingResult? {
+        if allowance.isOverdrawn { throw .tooSlow }
+        var match: NSTextCheckingResult?
+        var wasStopped = false
+        // The clock that stops while the Mac sleeps.
+        let start = SuspendingClock.now
+        var counted = Duration.zero
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        regex.enumerateMatches(in: text, options: .reportProgress, range: full) { result, _, stop in
+            if let result {
+                match = result
+                stop.pointee = true
+                return
+            }
+            let taken = SuspendingClock.now - start
+            guard taken > MatchingAllowance.patience else { return }
+            if !allowance.spend(taken - counted) {
+                wasStopped = true
+                stop.pointee = true
+            }
+            counted = taken
+        }
+        if wasStopped { throw .tooSlow }
+        return match
     }
 }
 

@@ -6,11 +6,17 @@ public struct ItemContext: Sendable {
     public let index: Int
     public let metadata: FileMetadata
     public let options: RenameOptions
+    /// The time the plan has left for slow patterns.
+    public let allowance: MatchingAllowance
 
-    public init(index: Int, metadata: FileMetadata, options: RenameOptions) {
+    public init(
+        index: Int, metadata: FileMetadata, options: RenameOptions,
+        allowance: MatchingAllowance = MatchingAllowance()
+    ) {
         self.index = index
         self.metadata = metadata
         self.options = options
+        self.allowance = allowance
     }
 }
 
@@ -380,8 +386,11 @@ public enum RenameFunction: Sendable, Equatable, Codable {
 
     /// The proposed name for the working string `base` (the name without its
     /// extension when Hide Extensions is on, otherwise the whole name).
-    /// Returns `nil` to skip the row — no match, or an out-of-range index.
-    public func proposedBaseName(for base: String, context: ItemContext) -> String? {
+    /// Returns `nil` to skip the row — no match, or an out-of-range index — and
+    /// throws the issue when no name can be made at all.
+    public func proposedBaseName(
+        for base: String, context: ItemContext
+    ) throws(RenameIssue) -> String? {
         switch self {
         case let .prepend(text):
             return text + base
@@ -405,13 +414,14 @@ public enum RenameFunction: Sendable, Equatable, Codable {
                 ignoreCase: context.options.ignoreCase)
 
         case let .wildcard(find, with):
-            return TextMatching.replaceWildcard(
-                in: base, pattern: find, with: with, ignoreCase: context.options.ignoreCase)
+            return try TextMatching.replaceWildcard(
+                in: base, pattern: find, with: with, ignoreCase: context.options.ignoreCase,
+                allowance: context.allowance)
 
         case let .regex(pattern, template):
-            return TextMatching.replaceRegex(
+            return try TextMatching.replaceRegex(
                 in: base, pattern: pattern, template: template,
-                ignoreCase: context.options.ignoreCase)
+                ignoreCase: context.options.ignoreCase, allowance: context.allowance)
 
         case let .removeCharacters(mode):
             return removeCharacters(from: base, mode: mode)

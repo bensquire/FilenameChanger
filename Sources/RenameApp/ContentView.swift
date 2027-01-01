@@ -509,6 +509,7 @@ extension RenameIssue: LocalizedError {
         case .tooLong:
             return "This name is too long. A name can have 255 characters, fewer with accents or emoji."
         case .hidden: return "This name starts with a dot, which would hide the file in Finder."
+        case .tooSlow: return "This pattern takes too long to match against this name."
         }
     }
 }

@@ -48,11 +48,12 @@ struct CleanUpTests {
         arguments: [
             ("Report : final", "Report final"), ("What ?", "What"), ("a\tb", "a b"), ("x / y", "x y"),
         ])
-    func removedCharacterLeavesNoGap(name: String, expected: String) {
+    func removedCharacterLeavesNoGap(name: String, expected: String) throws {
         // The base alone, since a file's name can't hold a "/".
         let config = CleanUpConfig(collapseWhitespace: true, replaceSpaces: false, removeIllegal: true)
         let context = ItemContext(index: 0, metadata: FileMetadata(), options: RenameOptions())
-        #expect(RenameFunction.cleanUp(config).proposedBaseName(for: name, context: context) == expected)
+        let result = try RenameFunction.cleanUp(config).proposedBaseName(for: name, context: context)
+        #expect(result == expected)
     }
 
     @Test("with the settings it starts with, an unsafe character becomes one underscore at most")
