@@ -66,6 +66,24 @@ struct SmartFilingTests {
         #expect(plan.first?.issue == .invalidName)
     }
 
+    @Test(
+        "a document is filed only into the folders it isn't in already",
+        arguments: [
+            ("Acme Energy", "{from}/{title}", "Electricity Bill.pdf"),
+            ("ACME ENERGY", "{from}/{title}", "Electricity Bill.pdf"),
+            ("Acme Energy/Bill", "{from}/{type}/{title}", "Electricity Bill.pdf"),
+            ("Acme Energy", "{from}/{type}/{title}", "Bill/Electricity Bill.pdf"),
+            ("Acme Energy/2026", "{from}/{title}", "Acme Energy/Electricity Bill.pdf"),
+            ("New Acme Energy", "{from}/{title}", "Acme Energy/Electricity Bill.pdf"),
+        ])
+    func alreadyFiled(folder: String, template: String, expected: String) {
+        let plan = RenameEngine.plan(
+            items: items(["scan.pdf"], in: URL(filePath: "/tmp/fnc-test/\(folder)")),
+            function: smartName(template), options: RenameOptions(hideExtension: true),
+            provider: documentProvider("scan.pdf", bill))
+        #expect(plan.first?.proposedName == expected)
+    }
+
     @Test("a document can't be filed into something that is a file, and can into a folder")
     func filedOntoAFile() {
         // Arrange: "Acme Energy" is taken, by a file and then by a folder.
@@ -145,6 +163,22 @@ struct SmartFilingOnDiskTests {
 
         undo.redo()
         #expect(sandbox.contents(of: "Acme Energy/Electricity Bill.pdf") == "the bill")
+    }
+
+    @Test("a document that has been filed stays where it is when Rename is pressed again")
+    func filedOnce() async throws {
+        let sandbox = try Sandbox()
+        sandbox.file("scan.pdf", contents: "the bill")
+        let model = await makeModel(
+            in: sandbox, ["scan.pdf": DocumentSummary(title: "Electricity Bill", from: "Acme Energy")],
+            adding: ["scan.pdf"])
+
+        model.performRename(undoManager: nil)
+        model.performRename(undoManager: nil)
+
+        #expect(sandbox.contents(of: "Acme Energy/Electricity Bill.pdf") == "the bill")
+        #expect(!sandbox.exists("Acme Energy/Acme Energy"))
+        #expect(model.history.count == 1, "the second press has nothing to rename")
     }
 
     @Test("a folder that already exists is used, and kept on undo")

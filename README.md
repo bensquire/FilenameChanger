@@ -68,7 +68,8 @@ Contract, Policy, Certificate, Report, Form, Notice, Ticket, Manual), and drops
 out the same way for anything else.
 
 A `/` in the template files the document into a folder beside it, made if it
-isn't there: `{from}/{date} - {title}` puts the Acme bill in `Acme Energy/`.
+isn't there: `{from}/{date} - {title}` puts the Acme bill in `Acme Energy/`. A
+document that is in that folder already stays in it.
 ⌘Z puts the file back and removes a folder the rename made, once it's empty.
 
 **Case** re-cases `{title}` and `{from}` (Title Case by default, or **As
