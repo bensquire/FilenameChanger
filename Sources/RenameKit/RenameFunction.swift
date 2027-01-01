@@ -644,11 +644,19 @@ public enum RenameFunction: Sendable, Equatable, Codable {
     nonisolated(unsafe) private static let smartNameToken = /\{(date|title|name|from|type)\}/
     nonisolated(unsafe) private static let pathSeparator = /[\/:]/
 
+    /// Characters a document's text can hold that don't show: controls, and the
+    /// marks that turn the direction of text round, with which a name can be
+    /// made to look like another ("Bill\u{202E}fdp.exe" shows as "Billexe.pdf").
+    /// The two joiners stay: emoji such as 👨‍👩‍👧, and Persian, are spelled with them.
+    private static let unseenCharacters = CharacterSet.controlCharacters
+        .subtracting(CharacterSet(charactersIn: "\u{200C}\u{200D}"))
+
     /// Text from the document as it can sit in a file name: "/" and ":" (a
-    /// path separator, and Finder's display of one) become "-", and whitespace
-    /// runs one space.
+    /// path separator, and Finder's display of one) become "-", whitespace runs
+    /// one space, and characters that don't show are dropped.
     static func fileSafe(_ text: String) -> String {
-        collapsingWhitespace(text.replacing(pathSeparator, with: "-"))
+        let spaced = collapsingWhitespace(text.replacing(pathSeparator, with: "-"))
+        return collapsingWhitespace(spaced.components(separatedBy: unseenCharacters).joined())
     }
 
     /// Runs of whitespace as one space, trimmed at both ends. Shared by Clean
