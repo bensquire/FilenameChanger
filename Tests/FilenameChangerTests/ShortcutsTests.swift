@@ -128,6 +128,44 @@ struct ShortcutsTests {
         #expect(await summarizer.calls == ["scan.pdf"])
     }
 
+    @Test("the same file handed over twice is renamed once, and handed back twice")
+    func sameFileTwice() async throws {
+        let sandbox = try Sandbox(["a.txt", "b.txt"])
+        let model = makeModel(in: sandbox)
+
+        let outcome = try await model.rename(
+            sandbox.urls(["a.txt", "b.txt", "a.txt"]),
+            steps: [.sequence(SequenceConfig(placement: .replaceAll))],
+            options: RenameOptions(hideExtension: true))
+
+        #expect(sandbox.exists("001.txt") && sandbox.exists("002.txt"))
+        #expect(outcome.files.map(\.lastPathComponent) == ["001.txt", "002.txt", "001.txt"])
+    }
+
+    @Test("something with no file behind it comes back as it was, the files around it renamed")
+    func dataPassesThrough() async throws {
+        let sandbox = try Sandbox(["a.txt", "b.txt"])
+        let model = makeModel(in: sandbox)
+        let note = IntentFile(data: Data("hello".utf8), filename: "note.txt")
+
+        let files = try await model.rename(
+            [IntentFile(fileURL: sandbox.url("a.txt")), note, IntentFile(fileURL: sandbox.url("b.txt"))],
+            steps: [.prepend(text: "x-")], options: RenameOptions())
+
+        #expect(files.map(\.filename) == ["x-a.txt", "note.txt", "x-b.txt"])
+        #expect(files[1].data == Data("hello".utf8))
+    }
+
+    @Test("with no file on disk among them, it says so rather than succeeding quietly")
+    func onlyDataThrows() async throws {
+        let model = makeTestModel()
+        let note = IntentFile(data: Data("hello".utf8), filename: "note.txt")
+
+        await #expect(throws: OutsideRenameError.self) {
+            try await model.rename([note], steps: [.prepend(text: "x-")], options: RenameOptions())
+        }
+    }
+
     @Test("a Finder file handed over as /.nofollow/… is renamed at its real path")
     func noFollowPrefixRemoved() {
         let file = IntentFile(fileURL: URL(filePath: "/.nofollow/Users/someone/Desktop/scan.pdf"))
