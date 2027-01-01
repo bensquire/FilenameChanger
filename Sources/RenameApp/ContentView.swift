@@ -506,6 +506,9 @@ extension RenameIssue: LocalizedError {
         case .collision: return "A file with this name already exists."
         case .duplicateResult: return "Another row would get this same name."
         case .invalidName: return "This name is empty, or contains a “/” or a folder that can’t be made."
+        case .tooLong:
+            return "This name is too long. A name can have 255 characters, fewer with accents or emoji."
+        case .hidden: return "This name starts with a dot, which would hide the file in Finder."
         }
     }
 }

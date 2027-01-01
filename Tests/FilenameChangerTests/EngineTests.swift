@@ -309,6 +309,60 @@ struct EngineTests {
         #expect(plan.first?.issue == .invalidName)
     }
 
+    @Test(
+        "a name longer than the disk allows is flagged, and one that just fits is not",
+        arguments: [("n", 255), ("é", 127), ("日", 255), ("😀", 127)])
+    func nameLength(character: String, most: Int) {
+        // Arrange: the file is called one character; padding makes the rest.
+        let file = items([character])
+        func issue(length: Int) -> RenameIssue? {
+            RenameEngine.plan(
+                items: file,
+                function: .insertCharacters(text: character, mode: .fromEnd, padToLength: length),
+                options: RenameOptions(), provider: FakeMetadataProvider()
+            ).first?.issue
+        }
+        // Act / Assert
+        #expect(issue(length: most) == nil)
+        #expect(issue(length: most + 1) == .tooLong)
+        #expect(issue(length: 10_000_000) == .tooLong)
+    }
+
+    @Test("a number from Force Unique that no longer fits is flagged")
+    func forceUniqueTooLong() {
+        let long = String(repeating: "n", count: 251)
+        let plan = RenameEngine.plan(
+            items: items(["a.txt", "b.txt"]), function: .regex(pattern: ".+", template: long),
+            options: RenameOptions(hideExtension: true, forceUnique: true), provider: FakeMetadataProvider())
+        #expect(plan.map(\.issue) == [nil, .tooLong])
+    }
+
+    @Test(
+        "a name that would start with a dot is flagged, as the file would vanish from Finder",
+        arguments: [
+            ("IMG.holiday.jpg", RenameFunction.removeCharacters(.range(location: 0, length: 3)), true),
+            ("abc.jpg", .removeCharacters(.range(location: 0, length: 3)), false),
+            ("env.txt", .prepend(text: "."), true),
+        ])
+    func hiddenNameFlagged(name: String, function: RenameFunction, hidesExtension: Bool) {
+        let plan = RenameEngine.plan(
+            items: items([name]), function: function,
+            options: RenameOptions(hideExtension: hidesExtension), provider: FakeMetadataProvider())
+        #expect(plan.first?.issue == .hidden)
+    }
+
+    @Test("a file that is hidden already can be renamed as one")
+    func hiddenFileStaysRenamable() {
+        #expect(proposedName(".gitignore", .append(text: "-old")) == ".gitignore-old")
+    }
+
+    @Test("a name typed by hand may start with a dot")
+    func hiddenNameByHand() {
+        let plan = RenameEngine.planOverride(
+            name: ".env", for: items(["env.txt"])[0], provider: FakeMetadataProvider())
+        #expect(plan.willRename)
+    }
+
     @Test("metadata is read only for a Date stamp that uses it")
     func metadataReadOnlyWhenUsed() {
         let files = items(["a.jpg", "b.jpg"])
@@ -344,4 +398,6 @@ private final class CountingProvider: FileMetadataProvider, @unchecked Sendable 
         existsCalls += 1
         return false
     }
+
+    func isFolder(atPath path: String) -> Bool { false }
 }

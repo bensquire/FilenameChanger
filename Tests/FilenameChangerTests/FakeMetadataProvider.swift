@@ -7,15 +7,22 @@ import Foundation
 /// and the real file system.
 struct FakeMetadataProvider: FileMetadataProvider {
     var metadataByName: [String: FileMetadata] = [:]
-    /// File names that should report as already existing on disk.
+    /// File names that should report as already existing on disk, and those of
+    /// them that are folders.
     var existingNames: Set<String> = []
+    var folderNames: Set<String> = []
 
     func metadata(for url: URL) -> FileMetadata {
         metadataByName[url.lastPathComponent] ?? FileMetadata()
     }
 
     func fileExists(atPath path: String) -> Bool {
-        existingNames.contains(URL(filePath: path).lastPathComponent)
+        let name = URL(filePath: path).lastPathComponent
+        return existingNames.contains(name) || folderNames.contains(name)
+    }
+
+    func isFolder(atPath path: String) -> Bool {
+        folderNames.contains(URL(filePath: path).lastPathComponent)
     }
 }
 

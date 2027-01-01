@@ -66,6 +66,45 @@ struct SmartFilingTests {
         #expect(plan.first?.issue == .invalidName)
     }
 
+    @Test("a document can't be filed into something that is a file, and can into a folder")
+    func filedOntoAFile() {
+        // Arrange: "Acme Energy" is taken, by a file and then by a folder.
+        func issue(_ provider: FakeMetadataProvider) -> RenameIssue? {
+            RenameEngine.plan(
+                items: items(["scan.pdf"]), function: smartName("{from}/{title}"),
+                options: RenameOptions(hideExtension: true), provider: provider
+            ).first?.issue
+        }
+        var provider = documentProvider("scan.pdf", bill)
+        // Act / Assert
+        provider.existingNames = ["Acme Energy"]
+        #expect(issue(provider) == .collision)
+        provider.existingNames = []
+        provider.folderNames = ["Acme Energy"]
+        #expect(issue(provider) == nil)
+    }
+
+    @Test(
+        "a file can't take the name of a folder another is filed into",
+        arguments: [
+            (false, "Acme Energy", RenameIssue?.some(.duplicateResult)), (true, "Acme Energy 1", nil),
+        ])
+    func folderNameIsSpokenFor(forceUnique: Bool, name: String, issue: RenameIssue?) {
+        // Arrange: the second file's title is the first one's sender.
+        let provider = FakeMetadataProvider(metadataByName: [
+            "scan.pdf": FileMetadata(document: bill),
+            "logo": FileMetadata(document: DocumentSummary(title: "Acme Energy")),
+        ])
+        // Act
+        let plan = RenameEngine.plan(
+            items: items(["scan.pdf", "logo"]), function: smartName("{from}/{title}"),
+            options: RenameOptions(hideExtension: true, forceUnique: forceUnique), provider: provider)
+        // Assert
+        #expect(plan[0].issue == nil)
+        #expect(plan[1].issue == issue)
+        #expect(plan[1].proposedName == name)
+    }
+
     @Test("a / from any other function is still an invalid name")
     func otherFunctionsMakeNoFolders() {
         let plan = RenameEngine.plan(
@@ -181,6 +220,23 @@ struct SmartFilingOnDiskTests {
         #expect(model.renameFailures.isEmpty)
         #expect(sandbox.contents(of: "Acme") == "the file")
         #expect(sandbox.contents(of: "scan.pdf") == "the bill")
+    }
+
+    @Test("a file is filed into a folder of its own name, and comes back from it")
+    func filedIntoOwnName() async throws {
+        let sandbox = try Sandbox()
+        sandbox.file("Acme", contents: "the bill")
+        let model = makeModel(in: sandbox, ["Acme": DocumentSummary(title: "Bill", from: "Acme")])
+        model.step.smartTemplate = "{from}/{title}"
+        model.add(urls: [sandbox.url("Acme")])
+        await model.analysis.waitUntilIdle()
+        let undo = UndoManager()
+
+        model.performRename(undoManager: undo)
+        #expect(sandbox.contents(of: "Acme/Bill") == "the bill")
+
+        undo.undo()
+        #expect(sandbox.contents(of: "Acme") == "the bill")
     }
 
     @Test("a failed batch takes its folder away before putting back the file whose name it took")

@@ -14,9 +14,20 @@ public struct SystemFileMetadataProvider: FileMetadataProvider {
             exifDate: exifDate(for: url))
     }
 
+    /// Asks about the name itself: a link whose target has gone still has it,
+    /// and `FileManager.fileExists` says it doesn't.
     public func fileExists(atPath path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0
+    }
+
+    public func isFolder(atPath path: String) -> Bool {
+        var isDirectory: ObjCBool = false
         // The shared manager is documented thread-safe for these queries.
-        FileManager.default.fileExists(atPath: path)
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return false }
+        let target = URL(filePath: path).resolvingSymlinksInPath()
+        return (try? target.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true
     }
 
     private func exifDate(for url: URL) -> Date? {
