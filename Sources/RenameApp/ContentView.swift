@@ -496,9 +496,11 @@ struct SheetButtons: View {
     }
 }
 
-extension RenameIssue {
+extension RenameIssue: LocalizedError {
+    public var errorDescription: String? { explanation }
+
     /// Why a row can't be renamed, in words for the person: a grey row's
-    /// tooltip, and a file Shortcuts left alone.
+    /// tooltip, a line in the alert, and a file Shortcuts left alone.
     var explanation: String {
         switch self {
         case .collision: return "A file with this name already exists."

@@ -55,15 +55,13 @@ public final class AppModel {
         provider: FileMetadataProvider = SystemFileMetadataProvider(),
         store: PersistenceStore = PersistenceStore(),
         summarizer: DocumentSummarizer = AppleIntelligenceSummarizer(),
-        moveItem: @escaping (URL, URL) throws -> Void = {
-            try FileManager.default.moveItem(at: $0, to: $1)
-        }
+        moveItem: ((URL, URL) throws -> Void)? = nil
     ) {
         self.provider = provider
         self.summarizer = summarizer
         self.store = store
         self.analysis = DocumentAnalysis(summarizer: summarizer)
-        self.mover = FileMover(moveItem: moveItem)
+        self.mover = FileMover(moveItem: moveItem ?? FileMover.moveExclusively)
         self.presets = store.loadPresets()
         self.history = store.loadHistory()
     }

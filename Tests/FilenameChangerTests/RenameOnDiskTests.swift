@@ -7,16 +7,15 @@ import Testing
 /// End-to-end tests of the real Rename-button path: `AppModel.performRename`
 /// moving actual files on disk via the default `SystemFileMetadataProvider`,
 /// and ⌘Z undoing the whole batch. The function-level suites use a fake that
-/// never touches the file system; these do, so the `FileManager.moveItem` and
-/// `UndoManager` wiring is covered too.
+/// never touches the file system; these do, so the move itself and the
+/// `UndoManager` wiring are covered too.
 @MainActor
 @Suite("Rename on disk: performRename + undo")
 struct RenameOnDiskTests {
     /// The real `SystemFileMetadataProvider` and move, so this is the path
     /// the Rename button takes.
     private func makeModel(
-        in sandbox: Sandbox,
-        moveItem: @escaping (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+        in sandbox: Sandbox, moveItem: ((URL, URL) throws -> Void)? = nil
     ) -> AppModel {
         makeTestModel(
             provider: SystemFileMetadataProvider(), storeIn: sandbox.url("store"), moveItem: moveItem)
@@ -303,6 +302,71 @@ struct RenameOnDiskTests {
 
         #expect(!model.renameFailures.isEmpty)
         #expect(!sandbox.exists("Trip"))
+    }
+}
+
+/// The move itself, at the level of two paths.
+@Suite("FileMover: a move never replaces a file")
+struct ExclusiveMoveTests {
+    @Test("a name that is taken is refused, and both files keep their contents")
+    func takenNameRefused() throws {
+        let sandbox = try Sandbox()
+        sandbox.file("a", contents: "SOURCE")
+        sandbox.file("b", contents: "PRECIOUS")
+
+        #expect(throws: RenameIssue.collision) {
+            try FileMover.moveExclusively(from: sandbox.url("a"), to: sandbox.url("b"))
+        }
+
+        #expect(sandbox.contents(of: "a") == "SOURCE")
+        #expect(sandbox.contents(of: "b") == "PRECIOUS")
+    }
+
+    @Test("a file made under the name at the same moment is never replaced")
+    func racedNameRefused() throws {
+        // Arrange: 200 rounds of two threads after one name, this one moving a
+        // file to it and the other making a new file there, only if it is free.
+        // Looking first and moving after, as FileManager does, loses nearly
+        // every time the two meet.
+        let sandbox = try Sandbox()
+        let (from, to) = (sandbox.url("source"), sandbox.url("target"))
+        let start = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        let rounds = 200
+        nonisolated(unsafe) var wasMade = false  // handed over by the semaphores
+        Thread.detachNewThread {
+            for _ in 0..<rounds {
+                start.wait()
+                let file = open(to.filePath, O_CREAT | O_EXCL | O_WRONLY, 0o644)
+                wasMade = file >= 0
+                if file >= 0 { close(file) }
+                finish.signal()
+            }
+        }
+
+        // Act
+        var replaced = 0
+        for _ in 0..<rounds {
+            unlink(to.filePath)
+            sandbox.file("source")
+            start.signal()
+            let wasMoved = (try? FileMover.moveExclusively(from: from, to: to)) != nil
+            finish.wait()
+            // Only one can have the name; both means the new file was replaced.
+            if wasMoved, wasMade { replaced += 1 }
+        }
+
+        // Assert
+        #expect(replaced == 0)
+    }
+
+    @Test("a failure that isn't a taken name is put into words")
+    func otherFailuresExplained() throws {
+        let sandbox = try Sandbox()
+
+        #expect(throws: CocoaError.self) {
+            try FileMover.moveExclusively(from: sandbox.url("gone"), to: sandbox.url("b"))
+        }
     }
 }
 
