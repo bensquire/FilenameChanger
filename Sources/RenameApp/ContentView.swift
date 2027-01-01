@@ -58,12 +58,10 @@ public struct ContentView: View {
                 model.analysis.correct(target.id, to: $0)
             }
         }
-        .alert("Couldn’t rename some files", isPresented: failureAlertShown) {
+        .alert("Couldn’t rename the files", isPresented: failureAlertShown) {
             Button("OK", role: .cancel) { model.renameFailures = [] }
         } message: {
-            Text(
-                "These names are already taken, or the files couldn’t be moved:\n"
-                    + model.renameFailures.joined(separator: "\n"))
+            Text(model.renameFailures.joined(separator: "\n"))
         }
     }
 
