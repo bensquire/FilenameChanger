@@ -71,6 +71,34 @@ struct DocumentAnalysisTests {
         #expect(await summarizer.calls == ["a.pdf"])
     }
 
+    @Test(
+        "a file renamed before it has been read is read where it is now",
+        arguments: ["being read.txt", "waiting.txt"])
+    func readingFollowsRename(renamed: String) async throws {
+        // Arrange: each file's contents are its title. As the first is opened,
+        // one of them is renamed; the third is still waiting its turn.
+        let sandbox = try Sandbox()
+        let names = ["being read.txt", "next.txt", "waiting.txt"]
+        for name in names { sandbox.file(name, contents: "Title of \(name)") }
+        let summarizer = DiskSummarizer()
+        let model = makeTestModel(summarizer: summarizer, storeIn: sandbox.url("store"))
+        model.add(urls: sandbox.urls(names))
+        let row = try #require(model.items.first { $0.originalName == renamed })
+        summarizer.beforeReading["being read.txt"] = {
+            model.renameSingle(row.id, to: "moved.txt", undoManager: nil)
+        }
+
+        // Act
+        model.step.kind = .smartName
+        await model.analysis.waitUntilIdle()
+
+        // Assert
+        #expect(sandbox.exists("moved.txt"))
+        #expect(model.analysis.summaries[row.id]?.title == "Title of \(renamed)")
+        #expect(model.analysis.summaries.count == 3)
+        #expect(model.analysis.status.isEmpty)
+    }
+
     @Test("a file that can't be read says why, and isn't renamed")
     func failureIsReported() async {
         let model = makeModel(FakeSummarizer(titles: [:]), names: ["a.zip"])
@@ -128,5 +156,23 @@ struct DocumentAnalysisTests {
         #expect(AppleIntelligenceSummarizer.date(from: "") == nil)
         #expect(AppleIntelligenceSummarizer.date(from: "2026-02-30") == nil)
         #expect(AppleIntelligenceSummarizer.date(from: "0026-03-03") == nil)
+    }
+}
+
+/// Reads real files, each one's contents as its title, after doing whatever
+/// the test has asked for first.
+@MainActor
+private final class DiskSummarizer: DocumentSummarizer {
+    nonisolated let availability = ModelAvailability.available
+    /// Done once, just before the file of that name is read.
+    var beforeReading: [String: () -> Void] = [:]
+
+    func extractText(from url: URL) async throws -> String {
+        beforeReading.removeValue(forKey: url.lastPathComponent)?()
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    func summarize(_ text: String, of url: URL) async throws -> DocumentSummary {
+        DocumentSummary(title: text, date: localNoon(2026, 3, 3))
     }
 }
