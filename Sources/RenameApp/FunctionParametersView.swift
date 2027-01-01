@@ -121,7 +121,10 @@ struct FunctionParametersView: View {
             Stepper("\(model.step.sequence.digits)", value: $model.step.sequence.digits, in: 1...6)
                 .frame(width: 120, alignment: .leading)
         }
-        row("Start at") { intField($model.step.sequence.start, range: 0...100000) }
+        row("Start at") {
+            // Wide enough for a date with a number after it: 20261027001.
+            intField($model.step.sequence.start, range: 0...999_999_999_999, width: 110)
+        }
         row("Placement") { placementPicker($model.step.sequence.placement) }
         row("Sort by") {
             plainPicker($model.step.sequence.sort, width: 220) {
@@ -289,10 +292,16 @@ struct FunctionParametersView: View {
         }
     }
 
-    private func intField(_ value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        HStack(spacing: 6) {
-            TextField("", value: value, format: .number)
-                .frame(width: 70, alignment: .leading)
+    /// A number to type or step, kept within `range` either way: a stepper
+    /// holds to its range, but a text field takes any number typed. Written
+    /// without thousands separators, as it will be in the name.
+    private func intField(_ value: Binding<Int>, range: ClosedRange<Int>, width: CGFloat = 70) -> some View {
+        let value = Binding(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = min(max($0, range.lowerBound), range.upperBound) })
+        return HStack(spacing: 6) {
+            TextField("", value: value, format: .number.grouping(.never))
+                .frame(width: width, alignment: .leading)
             Stepper("", value: value, in: range).labelsHidden()
         }
     }
