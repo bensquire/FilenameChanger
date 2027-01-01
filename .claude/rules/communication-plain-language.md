@@ -27,8 +27,8 @@ need, can find it, can understand it, and can use it.
   is reported in the first line.
 
 The same principles hold for text FilenameChanger itself shows: why a row is
-skipped ("A file with this name already exists."), the "Couldn't rename some
-files" alert, which says where a file was left, and a confirmation dialog.
+skipped ("A file with this name already exists."), the "Couldn't rename the
+files" alert, which says why, and where a file was left, and a confirmation dialog.
 
 **Incorrect:**
 

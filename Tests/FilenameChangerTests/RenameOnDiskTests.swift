@@ -94,7 +94,7 @@ struct RenameOnDiskTests {
         let ok = model.renameSingle(model.items[0].id, to: "b.txt", undoManager: nil)
 
         #expect(!ok)
-        #expect(model.renameFailures == ["b.txt"])
+        #expect(model.renameFailures == ["b.txt: \(RenameIssue.collision.explanation)"])
         #expect(sandbox.exists("a.txt") && sandbox.exists("b.txt"))
     }
 
@@ -107,7 +107,7 @@ struct RenameOnDiskTests {
         let ok = model.renameSingle(model.items[0].id, to: "a/b.txt", undoManager: nil)
 
         #expect(!ok)
-        #expect(model.renameFailures == ["a/b.txt"])
+        #expect(model.renameFailures == ["a/b.txt: \(RenameIssue.invalidName.explanation)"])
         #expect(sandbox.exists("a.txt"))
     }
 
@@ -252,7 +252,8 @@ struct RenameOnDiskTests {
 
         // Assert: both problems are reported, the table points at where "a"
         // really is, and the failed batch isn't recorded as history.
-        #expect(model.renameFailures == ["x-b.txt", "a.txt (left as x-a.txt)"])
+        let reason = CocoaError(.fileWriteUnknown).localizedDescription
+        #expect(model.renameFailures == ["x-b.txt: \(reason)", "a.txt (left as x-a.txt)"])
         #expect(sandbox.exists("x-a.txt"))
         #expect(model.items.map(\.originalName) == ["x-a.txt", "b.txt"])
         #expect(model.history.isEmpty)
@@ -302,5 +303,102 @@ struct RenameOnDiskTests {
 
         #expect(!model.renameFailures.isEmpty)
         #expect(!sandbox.exists("Trip"))
+    }
+}
+
+/// ⌘Z and ⇧⌘Z when the disk has changed in between.
+@MainActor
+@Suite("Undo on disk: blocked, retried, out of reach")
+struct BlockedUndoTests {
+    private let sandbox: Sandbox
+    private let model: AppModel
+    private let undo = UndoManager()
+
+    /// One file, a.txt holding "A", and a model that prepends "x-" to it.
+    init() throws {
+        sandbox = try Sandbox()
+        sandbox.file("a.txt", contents: "A")
+        model = makeTestModel(provider: SystemFileMetadataProvider(), storeIn: sandbox.url("store"))
+        model.add(urls: [sandbox.url("a.txt")])
+        model.step.prependText = "x-"
+        undo.groupsByEvent = false  // each rename its own undo, as each click is
+    }
+
+    private func rename() {
+        undo.beginUndoGrouping()
+        model.performRename(undoManager: undo)
+        undo.endUndoGrouping()
+    }
+
+    /// Let the work an undo leaves for after itself run.
+    private func settle() async {
+        for _ in 0..<5 { await Task.yield() }
+    }
+
+    @Test("an undo stopped by a file in the way works once that file is gone")
+    func blockedUndoIsKept() async {
+        // Arrange
+        rename()
+        sandbox.file("a.txt", contents: "IN THE WAY")
+
+        // Act / Assert: refused, with nothing overwritten…
+        undo.undo()
+        await settle()
+        #expect(model.renameFailures.count == 1)
+        #expect(sandbox.contents(of: "a.txt") == "IN THE WAY")
+        #expect(sandbox.contents(of: "x-a.txt") == "A")
+        #expect(undo.canUndo, "the undo is still on offer")
+
+        // …and then done.
+        try? FileManager.default.removeItem(at: sandbox.url("a.txt"))
+        undo.undo()
+        #expect(sandbox.contents(of: "a.txt") == "A")
+        #expect(!sandbox.exists("x-a.txt"))
+    }
+
+    @Test("a blocked undo keeps the redo of the batch after it")
+    func otherBatchesKept() async {
+        // Arrange: a.txt → x-a.txt → x-x-a.txt, the second undone, the first blocked.
+        rename()
+        rename()
+        undo.undo()
+        sandbox.file("a.txt", contents: "IN THE WAY")
+        undo.undo()
+        await settle()
+
+        undo.redo()
+
+        #expect(sandbox.contents(of: "x-x-a.txt") == "A")
+    }
+
+    @Test("a redo stopped by a file in the way works once that file is gone")
+    func blockedRedoIsKept() async {
+        // Arrange
+        rename()
+        undo.undo()
+        sandbox.file("x-a.txt", contents: "IN THE WAY")
+
+        // Act / Assert
+        undo.redo()
+        await settle()
+        #expect(sandbox.contents(of: "a.txt") == "A")
+        #expect(undo.canRedo, "the redo is still on offer")
+        #expect(!undo.canUndo, "and there is nothing to undo")
+
+        try? FileManager.default.removeItem(at: sandbox.url("x-a.txt"))
+        undo.redo()
+        #expect(sandbox.contents(of: "x-a.txt") == "A")
+    }
+
+    @Test("an undo whose file has gone isn't offered again, so earlier ones can be reached")
+    func hopelessUndoIsDropped() async throws {
+        rename()
+        try FileManager.default.removeItem(at: sandbox.url("x-a.txt"))
+
+        undo.undo()
+        await settle()
+
+        #expect(model.renameFailures.count == 1)
+        #expect(!undo.canUndo)
     }
 }

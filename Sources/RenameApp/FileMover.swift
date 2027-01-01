@@ -23,6 +23,21 @@ struct FileMover {
             case let .removeFolder(folder): return .makeFolder(folder)
             }
         }
+
+        /// The name the step writes, or clears away.
+        var name: String {
+            switch self {
+            case let .move(move): return move.to.lastPathComponent
+            case let .makeFolder(folder), let .removeFolder(folder): return folder.lastPathComponent
+            }
+        }
+
+        /// Whether the file a move takes is still there to be moved. Asked of
+        /// the name itself: a link whose target has gone is still a file.
+        var canStillHappen: Bool {
+            guard case let .move(move) = self else { return true }
+            return (try? FileManager.default.attributesOfItem(atPath: move.from.filePath)) != nil
+        }
     }
 
     /// What a batch did.
@@ -30,9 +45,14 @@ struct FileMover {
         /// Every step that happened, in order, including any that took one back
         /// after a failure.
         var applied: [Step] = []
-        /// What went wrong: the name that couldn't be written, and any file a
-        /// rollback couldn't put back. Empty when the whole batch succeeded.
+        /// What went wrong: the name that couldn't be written and why, and any
+        /// file a rollback couldn't put back. Empty when the whole batch
+        /// succeeded.
         var failures: [String] = []
+        /// Whether a batch that failed could still work later: everything was
+        /// put back and the file it failed on is still there, so what stopped
+        /// it (a file in the way, a locked folder) can be cleared.
+        var canRetry = false
 
         /// The moves that happened, in order — replay them (`MoveTrail`) to
         /// know where each file is now.
@@ -58,8 +78,8 @@ struct FileMover {
             do {
                 try take(step, recordingIn: &outcome.applied)
             } catch {
-                if case let .move(move) = step { outcome.failures = [move.to.lastPathComponent] }
-                if case let .makeFolder(folder) = step { outcome.failures = [folder.lastPathComponent] }
+                outcome.failures = ["\(step.name): \(error.localizedDescription)"]
+                outcome.canRetry = step.canStillHappen
                 rollBack(&outcome)
                 return outcome
             }
@@ -77,6 +97,7 @@ struct FileMover {
                 try take(step, recordingIn: &outcome.applied)
             } catch {
                 guard case let .move(back) = step else { continue }
+                outcome.canRetry = false
                 outcome.failures.append(
                     "\(back.to.lastPathComponent) (left as \(back.from.lastPathComponent))")
             }

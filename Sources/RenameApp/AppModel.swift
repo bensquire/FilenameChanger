@@ -12,9 +12,9 @@ public final class AppModel {
     // The files queued for renaming, in table order.
     public var items: [FileItem] = []
     public var selection: Set<FileItem.ID> = []
-    /// What went wrong in the last rename: target names that couldn't be
-    /// written, and any file a rollback couldn't put back. Non-empty drives
-    /// the "couldn't rename" alert.
+    /// What went wrong in the last rename: the name that couldn't be written
+    /// and why, and any file a rollback couldn't put back. Non-empty drives the
+    /// "couldn't rename" alert.
     public var renameFailures: [String] = []
     // The window's sheets, opened from its buttons and the File menu alike.
     public var isSavingPreset = false
@@ -281,7 +281,7 @@ public final class AppModel {
         let outcome = commit(actions, undoManager: nil)
         guard outcome.failures.isEmpty else {
             throw OutsideRenameError(
-                "Nothing was renamed. These couldn’t be moved: " + outcome.failures.joined(separator: ", "))
+                "Nothing was renamed. " + outcome.failures.joined(separator: " "))
         }
         let trail = MoveTrail(outcome.moves)
         return OutsideRename(files: items.map { trail.location(of: $0.url) }, skipped: skipped)
@@ -327,7 +327,7 @@ public final class AppModel {
         guard planned.willRename, planned.issue == nil else {
             // A real problem (taken name, or "/"/"."/".." etc.) is surfaced; an
             // unchanged name is just a silent no-op.
-            if planned.issue != nil { renameFailures = [trimmed] }
+            if let issue = planned.issue { renameFailures = ["\(trimmed): \(issue.explanation)"] }
             return false
         }
         let move = MoveOp(from: item.url, to: item.url.renamed(to: trimmed))
@@ -349,16 +349,44 @@ public final class AppModel {
     ) -> FileMover.Outcome {
         let outcome = mover.run(steps)
         updateItemURLs(outcome.moves)
-        guard outcome.failures.isEmpty, !outcome.applied.isEmpty else { return outcome }
-        let inverse = outcome.inverse
+        if outcome.failures.isEmpty, !outcome.applied.isEmpty {
+            registerUndo(outcome.inverse, with: undoManager, actionName: actionName)
+        }
+        return outcome
+    }
+
+    /// Have ⌘Z carry out `steps`. An undo that fails (a file is in the way, say)
+    /// puts everything back and says why, and stays on offer if it could work
+    /// once that is cleared. A redo is the same, the other way round.
+    private func registerUndo(
+        _ steps: [FileMover.Step], with undoManager: UndoManager?, actionName: String
+    ) {
         undoManager?.registerUndo(withTarget: self) { model in
-            // Surface any failure of the undo itself (e.g. a file moved or
-            // deleted outside the app since) rather than failing silently.
-            let outcome = model.apply(inverse, undoManager: undoManager, actionName: actionName)
-            if !outcome.failures.isEmpty { model.renameFailures = outcome.failures }
+            let outcome = model.apply(steps, undoManager: undoManager, actionName: actionName)
+            guard !outcome.failures.isEmpty else { return }
+            model.renameFailures = outcome.failures
+            if outcome.canRetry {
+                model.offerAgain(steps, with: undoManager, actionName: actionName)
+            }
         }
         undoManager?.setActionName(actionName)
-        return outcome
+    }
+
+    /// Put an undo that failed back on the undo stack, or a redo that failed
+    /// back on the redo stack. What is registered during an undo goes to the
+    /// redo stack, so this registers there, then has the undo manager redo it
+    /// once the undo is over, which registers `steps` where they came from. The
+    /// other batches on both stacks stay where they are.
+    /// /documentation/foundation/undomanager/isundoing
+    private func offerAgain(
+        _ steps: [FileMover.Step], with undoManager: UndoManager?, actionName: String
+    ) {
+        guard let undoManager else { return }
+        let wasUndoing = undoManager.isUndoing
+        undoManager.registerUndo(withTarget: self) { model in
+            model.registerUndo(steps, with: undoManager, actionName: actionName)
+        }
+        Task { if wasUndoing { undoManager.redo() } else { undoManager.undo() } }
     }
 
     /// Point the table at where the moves left each file, those inside a
