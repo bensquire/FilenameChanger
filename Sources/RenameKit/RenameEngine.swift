@@ -135,7 +135,7 @@ public enum RenameEngine {
 
         /// The folders the name files the file into, outermost first.
         var folderPaths: [String] {
-            guard let name, name.contains("/") else { return [] }
+            guard let name, name.utf8.contains(0x2F) else { return [] }
             let folders = name.split(separator: "/").dropLast()
             return folders.indices.map { item.path(renamedTo: folders[...$0].joined(separator: "/")) }
         }
@@ -305,7 +305,7 @@ public enum RenameEngine {
             // A base emptied (or left as only spaces) would rejoin as a bare
             // ".ext" — a hidden dotfile that seems to vanish. Propose an empty
             // name instead, which `validate` flags: one rule for every function.
-            guard !newBase.trimmingCharacters(in: .whitespaces).isEmpty else {
+            guard !newBase.isBlank else {
                 proposal.name = ""
                 return proposal
             }
@@ -317,8 +317,7 @@ public enum RenameEngine {
     private static func validate(_ name: String) -> RenameIssue? {
         // Empty or only spaces, the current/parent directory, or a path
         // separator: not a renamable file name. A NUL would end it early.
-        let blank = name.trimmingCharacters(in: .whitespaces).isEmpty
-        if blank || name == "." || name == ".." || name.utf8.contains(where: { $0 == 0x2F || $0 == 0 }) {
+        if name.isBlank || name == "." || name == ".." || name.utf8.contains(0x2F) || name.utf8.contains(0) {
             return .invalidName
         }
         return isTooLong(name) ? .tooLong : nil
@@ -348,5 +347,14 @@ public enum RenameEngine {
     private static func join(base: String, ext: String, hideExtension: Bool) -> String {
         guard hideExtension, !ext.isEmpty else { return base }
         return "\(base).\(ext)"
+    }
+}
+
+extension String {
+    /// Empty, or only spaces. Asked twice for every row on every keystroke, and
+    /// a name that starts with a letter or a digit is answered without trimming.
+    fileprivate var isBlank: Bool {
+        if let first = utf8.first, (0x21..<0x80).contains(first) { return false }
+        return trimmingCharacters(in: .whitespaces).isEmpty
     }
 }

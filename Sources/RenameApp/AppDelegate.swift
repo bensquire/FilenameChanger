@@ -56,9 +56,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.servicesProvider = self
     }
 
-    /// Coming back to the app is when Apple Intelligence may have finished
-    /// setting up, so Smart Name tries reading again.
+    /// Coming back to the app is when files may have changed in Finder, so the
+    /// plan looks again, and when Apple Intelligence may have finished setting
+    /// up, so Smart Name tries reading again.
     public func applicationDidBecomeActive(_ notification: Notification) {
+        model.planAfresh()
         model.analyzeIfNeeded()
     }
 

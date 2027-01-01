@@ -26,6 +26,27 @@ struct FakeMetadataProvider: FileMetadataProvider {
     }
 }
 
+/// Counts reads of the disk, on which nothing exists. The plan calls it
+/// synchronously on the test's own thread, so the unsynchronised counters are
+/// safe here.
+final class CountingProvider: FileMetadataProvider, @unchecked Sendable {
+    /// Metadata reads, by file name.
+    private(set) var reads: [String: Int] = [:]
+    private(set) var existsCalls = 0
+
+    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
+        reads[url.lastPathComponent, default: 0] += 1
+        return FileMetadata(creationDate: Date(timeIntervalSince1970: 0))
+    }
+
+    func fileExists(atPath path: String) -> Bool {
+        existsCalls += 1
+        return false
+    }
+
+    func isFolder(atPath path: String) -> Bool { false }
+}
+
 /// Build file items under a throwaway directory from a list of names.
 func items(_ names: [String], in directory: URL = URL(fileURLWithPath: "/tmp/fnc-test"))
     -> [FileItem]
