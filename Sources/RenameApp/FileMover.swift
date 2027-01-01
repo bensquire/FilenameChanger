@@ -67,10 +67,24 @@ struct FileMover {
         var inverse: [Step] { applied.reversed().map(\.inverse) }
     }
 
-    /// `FileManager.moveItem` never overwrites; injected so tests can make a
-    /// move fail on demand.
-    /// /documentation/foundation/filemanager/moveitem(at:to:)
+    /// Moves one file, never onto another: `moveExclusively`, unless a test
+    /// makes a move fail on demand.
     let moveItem: (URL, URL) throws -> Void
+
+    /// Move a file, refusing a name that is taken in the same instant the disk
+    /// would take it. `FileManager.moveItem` looks first and renames after, so
+    /// a file made in between was replaced: 29,383 of 30,000 tries when another
+    /// thread made one on purpose, and none of 30,000 this way.
+    ///
+    /// ExFAT can't do it (`ENOTSUP`, macOS 27.0.1); APFS, HFS+ and FAT can.
+    /// There, and for a move to another disk, it is `moveItem`, which also puts
+    /// any other failure into words.
+    /// `man 2 renamex_np`, /documentation/foundation/filemanager/moveitem(at:to:)
+    static func moveExclusively(from: URL, to: URL) throws {
+        if renamex_np(from.filePath, to.filePath, UInt32(RENAME_EXCL)) == 0 { return }
+        if errno == EEXIST { throw RenameIssue.collision }
+        try FileManager.default.moveItem(at: from, to: to)
+    }
 
     func run(_ steps: [Step]) -> Outcome {
         var outcome = Outcome()

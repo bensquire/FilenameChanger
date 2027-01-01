@@ -96,8 +96,9 @@ public protocol FileMetadataProvider: Sendable {
     func fileExists(at url: URL) -> Bool
 }
 
-/// Why a row cannot be renamed — the original's "grey rows".
-public enum RenameIssue: Sendable, Equatable {
+/// Why a row cannot be renamed — the original's "grey rows". An `Error` too, for
+/// what only comes to light as the name is made or the file is moved.
+public enum RenameIssue: Error, Equatable {
     /// Another file already exists with the proposed name.
     case collision
     /// Two rows in the batch resolve to the same name.

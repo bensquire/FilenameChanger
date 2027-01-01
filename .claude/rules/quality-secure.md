@@ -20,8 +20,10 @@ paths: ["Sources/**/*.swift", "bundle.sh", "release.sh", "scripts/**", "Package.
   files a shortcut the user built hands them. There is no socket, no helper,
   no URL scheme and no child process.
 - **Nothing is overwritten.** Every move goes through the one injected
-  `moveItem`, which is `FileManager.moveItem`, and that never replaces an
-  existing file. The plan flags a name that is taken, wanted twice, empty,
+  `moveItem`, which is `FileMover.moveExclusively`: the disk itself refuses a
+  name that is taken, so a file that arrives at the last moment is safe too.
+  `FileManager.moveItem` looks first and renames after, so it is only for a
+  disk that can't do that (ExFAT). The plan flags a name that is taken, wanted twice, empty,
   `.`, `..` or contains `/`, before anything moves. A case-only rename is the
   file itself, not a clash.
 - **Nothing is stranded.** A batch is ordered by `RenameSequencer`, so a chain
@@ -48,6 +50,6 @@ try FileManager.default.moveItem(at: from, to: to)
 
 ```swift
 let ordered = RenameSequencer.ordered(moves)       // chains and swaps via a temp name
-let failures = applyMoves(ordered, undoManager: undoManager, actionName: "Rename")
-// moveItem refuses an existing destination; a failure rolls the batch back
+let outcome = apply(ordered.map(FileMover.Step.move), undoManager: undoManager, actionName: "Rename")
+// moveExclusively refuses an existing destination; a failure rolls the batch back
 ```

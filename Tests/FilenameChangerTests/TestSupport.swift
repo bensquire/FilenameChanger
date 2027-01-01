@@ -50,13 +50,14 @@ final class Sandbox {
 
 /// An `AppModel` for a test: presets and history in a throwaway folder, and
 /// fakes for metadata and the document reader unless a test passes real ones.
+/// Files move for real unless a test passes a `moveItem` of its own.
 @MainActor
 func makeTestModel(
     provider: FileMetadataProvider = FakeMetadataProvider(),
     summarizer: DocumentSummarizer = FakeSummarizer(titles: [:]),
     storeIn directory: URL = URL(filePath: NSTemporaryDirectory())
         .appending(component: "fnc-store-\(UUID().uuidString)"),
-    moveItem: @escaping (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+    moveItem: ((URL, URL) throws -> Void)? = nil
 ) -> AppModel {
     AppModel(
         provider: provider, store: PersistenceStore(directory: directory), summarizer: summarizer,
