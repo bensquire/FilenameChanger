@@ -355,7 +355,7 @@ public struct ContentView: View {
                 Spacer()
                 statusText(plan, toRename: toRename)
                 Button {
-                    model.performRename(undoManager: undoManager)
+                    RenameTarget(undoManager: undoManager).rename(model)
                 } label: {
                     Label("Rename", systemImage: "character.cursor.ibeam")
                         .frame(minWidth: 72)
