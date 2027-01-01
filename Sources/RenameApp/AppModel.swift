@@ -223,22 +223,23 @@ public final class AppModel {
     /// (shifts, swaps, rotations) run safely, and it is all-or-nothing — any
     /// failure rolls the whole batch back — so a file is never stranded.
     public func performRename(undoManager: UndoManager?) {
-        renameFailures = commit(RenameEngine.actionableRenames(plan), undoManager: undoManager)
+        renameFailures = commit(RenameEngine.actionableRenames(plan), undoManager: undoManager).failures
     }
 
     /// Move the planned rows' files, in an order that lets chains and swaps
-    /// run, and record the batch in history. Returns what went wrong — empty
-    /// when the whole batch succeeded.
-    private func commit(_ actions: [PlannedRename], undoManager: UndoManager?) -> [String] {
-        guard !actions.isEmpty else { return [] }
+    /// run, and record the batch in history. Returns what happened, with no
+    /// failures when the whole batch succeeded.
+    private func commit(_ actions: [PlannedRename], undoManager: UndoManager?) -> FileMover.Outcome {
+        guard !actions.isEmpty else { return FileMover.Outcome() }
         let moves = actions.map { MoveOp(from: $0.url, to: $0.url.renamed(to: $0.proposedName)) }
-        let failures = applyMoves(
-            RenameSequencer.ordered(moves), undoManager: undoManager, actionName: "Rename")
-        if failures.isEmpty {
+        let outcome = apply(
+            RenameSequencer.ordered(moves).map(FileMover.Step.move), undoManager: undoManager,
+            actionName: "Rename")
+        if outcome.failures.isEmpty {
             recordHistory(
                 actions.map { HistoryEntry.Row(original: $0.originalName, renamed: $0.proposedName) })
         }
-        return failures
+        return outcome
     }
 
     // MARK: - Renaming from Shortcuts
@@ -277,14 +278,13 @@ public final class AppModel {
         if actions.isEmpty, !skipped.isEmpty {
             throw OutsideRenameError("Nothing was renamed. " + skipped.joined(separator: " "))
         }
-        let failures = commit(actions, undoManager: nil)
-        guard failures.isEmpty else {
+        let outcome = commit(actions, undoManager: nil)
+        guard outcome.failures.isEmpty else {
             throw OutsideRenameError(
-                "Nothing was renamed. These couldn’t be moved: " + failures.joined(separator: ", "))
+                "Nothing was renamed. These couldn’t be moved: " + outcome.failures.joined(separator: ", "))
         }
-        let renamed = Dictionary(
-            uniqueKeysWithValues: actions.map { ($0.id, $0.url.renamed(to: $0.proposedName)) })
-        return OutsideRename(files: items.map { renamed[$0.id] ?? $0.url }, skipped: skipped)
+        let trail = MoveTrail(outcome.moves)
+        return OutsideRename(files: items.map { trail.location(of: $0.url) }, skipped: skipped)
     }
 
     /// Read `items` for Smart Name through a queue of their own, the same as
@@ -330,54 +330,45 @@ public final class AppModel {
             if planned.issue != nil { renameFailures = [trimmed] }
             return false
         }
-        let failures = applyMoves(
-            [MoveOp(from: item.url, to: item.url.renamed(to: trimmed))],
-            undoManager: undoManager, actionName: "Rename")
-        guard failures.isEmpty else {
-            renameFailures = failures
+        let move = MoveOp(from: item.url, to: item.url.renamed(to: trimmed))
+        let outcome = apply([.move(move)], undoManager: undoManager, actionName: "Rename")
+        guard outcome.failures.isEmpty else {
+            renameFailures = outcome.failures
             return false
         }
         recordHistory([.init(original: item.originalName, renamed: trimmed)])
         return true
     }
 
-    /// Execute moves in order, updating the table and registering the inverse
-    /// for undo. All-or-nothing (see `FileMover`). Returns what went wrong —
-    /// empty when the whole batch succeeded; the table keeps pointing at each
-    /// file's real location either way. `emptied` are folders an earlier batch
-    /// made that this one (its undo) moves the files back out of: taken away
-    /// once they're empty, so undoing a filing leaves no empty folders.
-    private func applyMoves(
-        _ moves: [MoveOp], undoManager: UndoManager?, actionName: String, emptied: [URL] = []
-    ) -> [String] {
-        let outcome = mover.run(moves)
-        updateItemURLs(outcome.applied)
-        guard outcome.failures.isEmpty else { return outcome.failures }
-        mover.removeIfEmpty(emptied)
-        guard !outcome.applied.isEmpty else { return [] }
-        let inverse = outcome.applied.reversed().map { MoveOp(from: $0.to, to: $0.from) }
-        let created = outcome.createdFolders
+    /// Execute steps in order, updating the table and registering the inverse
+    /// for undo. All-or-nothing (see `FileMover`). Returns what happened, with
+    /// no failures when the whole batch succeeded; the table keeps pointing at
+    /// each file's real location either way.
+    private func apply(
+        _ steps: [FileMover.Step], undoManager: UndoManager?, actionName: String
+    ) -> FileMover.Outcome {
+        let outcome = mover.run(steps)
+        updateItemURLs(outcome.moves)
+        guard outcome.failures.isEmpty, !outcome.applied.isEmpty else { return outcome }
+        let inverse = outcome.inverse
         undoManager?.registerUndo(withTarget: self) { model in
             // Surface any failure of the undo itself (e.g. a file moved or
             // deleted outside the app since) rather than failing silently.
-            let failures = model.applyMoves(
-                inverse, undoManager: undoManager, actionName: actionName, emptied: created)
-            if !failures.isEmpty { model.renameFailures = failures }
+            let outcome = model.apply(inverse, undoManager: undoManager, actionName: actionName)
+            if !outcome.failures.isEmpty { model.renameFailures = outcome.failures }
         }
         undoManager?.setActionName(actionName)
-        return []
+        return outcome
     }
 
-    /// Point the table at where the moves left each file, replayed in order
-    /// (a cycle goes through a temporary name). Indexed once, not searched
-    /// per move.
+    /// Point the table at where the moves left each file, those inside a
+    /// renamed folder included.
     private func updateItemURLs(_ moves: [MoveOp]) {
-        var indexByURL = Dictionary(
-            items.indices.map { (items[$0].url, $0) }, uniquingKeysWith: { first, _ in first })
-        for move in moves {
-            guard let index = indexByURL.removeValue(forKey: move.from) else { continue }
-            items[index].url = move.to
-            indexByURL[move.to] = index
+        guard !moves.isEmpty else { return }
+        let trail = MoveTrail(moves)
+        for index in items.indices {
+            let location = trail.location(of: items[index].url)
+            if location != items[index].url { items[index].url = location }
         }
     }
 

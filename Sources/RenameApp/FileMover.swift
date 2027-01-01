@@ -2,23 +2,49 @@ import Foundation
 import RenameKit
 
 /// Carries out an ordered batch of moves, all or nothing: on the first failure
-/// every completed move is put back. The one place the user's files change.
+/// every completed step is taken back. The one place the user's files change.
 ///
 /// A move into a folder that isn't there yet (Smart Name filing into
-/// "{from}/…") makes the folder first. The folders a batch made are reported,
-/// so whoever undoes the batch can take them away again once they're empty.
+/// "{from}/…") makes the folder first. Making one is a step like a move, taken
+/// back in its turn: a folder made where a file used to be has to go before
+/// that file can come home.
 struct FileMover {
+    /// One change on disk, and what takes it back.
+    enum Step: Equatable {
+        case move(MoveOp)
+        case makeFolder(URL)
+        /// Only while it is empty: one the user has put something in stays.
+        case removeFolder(URL)
+
+        var inverse: Step {
+            switch self {
+            case let .move(move): return .move(MoveOp(from: move.to, to: move.from))
+            case let .makeFolder(folder): return .removeFolder(folder)
+            case let .removeFolder(folder): return .makeFolder(folder)
+            }
+        }
+    }
+
     /// What a batch did.
     struct Outcome {
-        /// Every move that happened, in order, including any that put a file
-        /// back after a failure — replay them to know where each file is now.
-        var applied: [MoveOp] = []
+        /// Every step that happened, in order, including any that took one back
+        /// after a failure.
+        var applied: [Step] = []
         /// What went wrong: the name that couldn't be written, and any file a
         /// rollback couldn't put back. Empty when the whole batch succeeded.
         var failures: [String] = []
-        /// Folders made for this batch, outermost first. Empty after a failure,
-        /// which takes them away again.
-        var createdFolders: [URL] = []
+
+        /// The moves that happened, in order — replay them (`MoveTrail`) to
+        /// know where each file is now.
+        var moves: [MoveOp] {
+            applied.compactMap { step in
+                if case let .move(move) = step { return move }
+                return nil
+            }
+        }
+
+        /// The steps that take the whole batch back.
+        var inverse: [Step] { applied.reversed().map(\.inverse) }
     }
 
     /// `FileManager.moveItem` never overwrites; injected so tests can make a
@@ -26,66 +52,70 @@ struct FileMover {
     /// /documentation/foundation/filemanager/moveitem(at:to:)
     let moveItem: (URL, URL) throws -> Void
 
-    func run(_ moves: [MoveOp]) -> Outcome {
+    func run(_ steps: [Step]) -> Outcome {
         var outcome = Outcome()
-        for move in moves {
+        for step in steps {
             do {
-                try makeFolders(for: move.to, recordingIn: &outcome.createdFolders)
-                try moveItem(move.from, move.to)
-                outcome.applied.append(move)
+                try take(step, recordingIn: &outcome.applied)
             } catch {
-                outcome.failures = [move.to.lastPathComponent]
-                // Undo the completed moves, newest first, back to the start. A
-                // rollback move can itself fail (a file locked or deleted
-                // outside the app): that file stays where it is, possibly under
-                // a temporary name from a half-finished cycle, and the message
-                // says where it was left.
-                // The moves made so far; putting them back appends to `applied`.
-                let made = outcome.applied
-                for completed in made.reversed() {
-                    let back = MoveOp(from: completed.to, to: completed.from)
-                    do {
-                        try moveItem(back.from, back.to)
-                        outcome.applied.append(back)
-                    } catch {
-                        outcome.failures.append(
-                            "\(completed.from.lastPathComponent) (left as \(completed.to.lastPathComponent))")
-                    }
-                }
-                removeIfEmpty(outcome.createdFolders)
-                outcome.createdFolders = []
+                if case let .move(move) = step { outcome.failures = [move.to.lastPathComponent] }
+                if case let .makeFolder(folder) = step { outcome.failures = [folder.lastPathComponent] }
+                rollBack(&outcome)
                 return outcome
             }
         }
         return outcome
     }
 
-    /// Take away folders a batch made, innermost first, if nothing is left in
-    /// them. One the user has since put something in stays.
-    func removeIfEmpty(_ folders: [URL]) {
-        let files = FileManager.default
-        for folder in folders.reversed() {
-            guard let contents = try? files.contentsOfDirectory(atPath: folder.path(percentEncoded: false)),
-                contents.isEmpty
-            else { continue }
-            try? files.removeItem(at: folder)
+    /// Take back the steps made so far, newest first. A move back can itself
+    /// fail (a file locked or deleted outside the app): that file stays where
+    /// it is, possibly under a temporary name from a half-finished cycle, and
+    /// the message says where it was left.
+    private func rollBack(_ outcome: inout Outcome) {
+        for step in outcome.inverse {
+            do {
+                try take(step, recordingIn: &outcome.applied)
+            } catch {
+                guard case let .move(back) = step else { continue }
+                outcome.failures.append(
+                    "\(back.to.lastPathComponent) (left as \(back.from.lastPathComponent))")
+            }
+        }
+    }
+
+    /// Carry out one step, adding what it did to `applied`.
+    private func take(_ step: Step, recordingIn applied: inout [Step]) throws {
+        switch step {
+        case let .move(move):
+            // Only a file changing folders can need one made. A file renamed in
+            // place whose folder has gone has gone too, and must just fail.
+            if move.from.deletingLastPathComponent() != move.to.deletingLastPathComponent() {
+                try makeFolders(for: move.to, recordingIn: &applied)
+            }
+            try moveItem(move.from, move.to)
+            applied.append(step)
+        case let .makeFolder(folder):
+            guard !FileManager.default.fileExists(atPath: folder.filePath) else { return }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            applied.append(step)
+        case let .removeFolder(folder):
+            // `rmdir` itself refuses a folder with anything in it, so a file
+            // that arrives between a look and a delete can't be deleted.
+            if rmdir(folder.filePath) == 0 { applied.append(step) }
         }
     }
 
     /// Make the folders `destination` sits in that don't exist yet, one level
-    /// at a time, adding each to `made` (outermost first) as it is made, so a
-    /// failure partway still knows what to take away.
+    /// at a time, outermost first, so a failure partway still knows what to
+    /// take away.
     /// /documentation/foundation/filemanager/createdirectory(at:withintermediatedirectories:attributes:)
-    private func makeFolders(for destination: URL, recordingIn made: inout [URL]) throws {
+    private func makeFolders(for destination: URL, recordingIn applied: inout [Step]) throws {
         var missing: [URL] = []
         var folder = destination.deletingLastPathComponent()
-        while !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) {
+        while !FileManager.default.fileExists(atPath: folder.filePath) {
             missing.insert(folder, at: 0)
             folder = folder.deletingLastPathComponent()
         }
-        for folder in missing {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            made.append(folder)
-        }
+        for folder in missing { try take(.makeFolder(folder), recordingIn: &applied) }
     }
 }
