@@ -129,6 +129,52 @@ struct EngineTests {
         #expect(plan.allSatisfy { $0.issue == nil && $0.willRename })
     }
 
+    @Test("two spellings the disk takes as one name are flagged as duplicates")
+    func caseFoldedDuplicatesFlagged() {
+        // APFS has "straße" and "strasse" as one file; lower case alone doesn't.
+        let plan = RenameEngine.plan(
+            items: items(["1 straße.txt", "2 STRASSE.txt"]),
+            function: .removeCharacters(.range(location: 0, length: 2)),
+            options: RenameOptions(), provider: FakeMetadataProvider())
+        #expect(plan.allSatisfy { $0.issue == .duplicateResult })
+    }
+
+    @Test("Force Unique leaves a file that already has one of the numbered names alone")
+    func forceUniqueKeepsOwnNumber() {
+        // Arrange: as an earlier Force Unique left them, in another order.
+        let names = ["same.txt", "same 1.txt", "same 3.txt", "same 2.txt"]
+        // Act
+        let plan = RenameEngine.plan(
+            items: items(names), function: .regex(pattern: ".+", template: "same"),
+            options: RenameOptions(hideExtension: true, forceUnique: true),
+            provider: FakeMetadataProvider(existingNames: Set(names)))
+        // Assert
+        #expect(plan.allSatisfy { !$0.willRename })
+    }
+
+    @Test("Force Unique looks at the disk a couple of times a file, however many want one name")
+    func forceUniqueDiskReads() {
+        // Arrange: counting from 1 for each file would look 20,000 times.
+        let provider = CountingProvider()
+        // Act
+        let plan = RenameEngine.plan(
+            items: items((1...200).map { "\($0).txt" }), function: .regex(pattern: ".+", template: "same"),
+            options: RenameOptions(hideExtension: true, forceUnique: true), provider: provider)
+        // Assert
+        #expect(plan.last?.proposedName == "same 199.txt")
+        #expect(provider.existsCalls <= 400)
+    }
+
+    @Test(
+        "the plan checks the path the move will use",
+        arguments: ["new.txt", "Acme/new.txt", "a b#c%20?.txt", "é.txt"])
+    func plannedPathIsMovedPath(name: String) {
+        for folder in ["/", "/tmp/fnc-test", "/tmp/a b#c"] {
+            let item = FileItem(url: URL(filePath: folder).appending(component: "old.txt"))
+            #expect(item.path(renamedTo: name) == item.url.renamed(to: name).filePath)
+        }
+    }
+
     @Test("two files in different folders may take the same name")
     func crossDirectorySameNameAllowed() {
         let plan = RenameEngine.plan(
@@ -283,15 +329,19 @@ struct EngineTests {
     }
 }
 
-/// Counts metadata reads. The engine calls it synchronously on the test's own
-/// thread, so the unsynchronised counter is safe here.
+/// Counts reads of the disk. The engine calls it synchronously on the test's
+/// own thread, so the unsynchronised counters are safe here.
 private final class CountingProvider: FileMetadataProvider, @unchecked Sendable {
     var calls = 0
+    var existsCalls = 0
 
     func metadata(for url: URL) -> FileMetadata {
         calls += 1
         return FileMetadata()
     }
 
-    func fileExists(at url: URL) -> Bool { false }
+    func fileExists(atPath path: String) -> Bool {
+        existsCalls += 1
+        return false
+    }
 }

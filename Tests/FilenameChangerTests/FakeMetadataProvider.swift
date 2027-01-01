@@ -14,8 +14,8 @@ struct FakeMetadataProvider: FileMetadataProvider {
         metadataByName[url.lastPathComponent] ?? FileMetadata()
     }
 
-    func fileExists(at url: URL) -> Bool {
-        existingNames.contains(url.lastPathComponent)
+    func fileExists(atPath path: String) -> Bool {
+        existingNames.contains(URL(filePath: path).lastPathComponent)
     }
 }
 

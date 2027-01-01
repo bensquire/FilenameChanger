@@ -126,7 +126,7 @@ private final class CountingProvider: FileMetadataProvider, @unchecked Sendable 
         return FileMetadata(creationDate: Date(timeIntervalSince1970: 0))
     }
 
-    func fileExists(at url: URL) -> Bool { false }
+    func fileExists(atPath path: String) -> Bool { false }
 }
 
 @MainActor

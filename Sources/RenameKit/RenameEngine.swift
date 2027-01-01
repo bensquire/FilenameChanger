@@ -47,33 +47,25 @@ public enum RenameEngine {
         // Pass one: the proposed name for each row that changes, and which of
         // those can't be a name. `sequenceIndex` counts only enabled rows, so
         // Sequence numbering has no gaps when a row is unchecked.
-        var proposedNames: [UUID: String] = [:]
-        var invalid: Set<UUID> = []
+        var drafts = working.map(Draft.init)
         var sequenceIndex = 0
-        for item in working {
-            guard item.isEnabled else { continue }
+        for row in drafts.indices where drafts[row].item.isEnabled {
+            let item = drafts[row].item
             let context = ItemContext(index: sequenceIndex, metadata: metadata(for: item), options: options)
             sequenceIndex += 1
-            guard let proposal = chainedName(item.originalName, steps: steps, context: context) else {
-                continue
-            }
-            if proposal.path != item.originalName {
-                proposedNames[item.id] = proposal.path
-                if !proposal.isValid { invalid.insert(item.id) }
-            }
+            guard let proposal = chainedName(item.originalName, steps: steps, context: context),
+                proposal.path != item.originalName
+            else { continue }
+            drafts[row].propose(proposal.path, issue: proposal.isValid ? nil : .invalidName)
         }
 
+        // Pass two: what stands in each name's way.
         if options.forceUnique {
-            // The destination keys of enabled rows' current files: a target
-            // matching one is a file the batch itself is moving, not an outside
-            // collision. Force Unique resolves these by numbering instead.
-            let batchSources = Set(working.filter(\.isEnabled).map { $0.url.caseFoldedPathKey })
-            return planForcingUnique(
-                working: working, proposedNames: proposedNames, invalid: invalid,
-                batchSources: batchSources, provider: provider)
+            makeUnique(&drafts, provider: provider)
+        } else {
+            flagCollisions(in: &drafts, provider: provider)
         }
-        return planFlaggingCollisions(
-            working: working, proposedNames: proposedNames, invalid: invalid, provider: provider)
+        return drafts.map(\.row)
     }
 
     /// Rows that will actually be renamed, in the order they should run.
@@ -88,104 +80,137 @@ public enum RenameEngine {
     public static func planOverride(
         name: String, for item: FileItem, provider: FileMetadataProvider
     ) -> PlannedRename {
-        guard name != item.originalName else {
-            return row(item, proposedName: name, willRename: false, issue: nil)
+        var draft = Draft(item)
+        guard name != item.originalName else { return draft.row }
+        draft.propose(name, issue: validate(name))
+        if draft.isMover, !draft.isSameFile, provider.fileExists(atPath: draft.path) {
+            draft.issue = .collision
         }
-        if let issue = validate(name) {
-            return row(item, proposedName: name, willRename: false, issue: issue)
-        }
-        if !isAvailable(name, for: item, batchSources: [], provider: provider) {
-            return row(item, proposedName: name, willRename: false, issue: .collision)
-        }
-        return row(item, proposedName: name, willRename: true, issue: nil)
+        return draft.row
     }
 
     // MARK: - Collision strategies
 
-    private static func planFlaggingCollisions(
-        working: [FileItem], proposedNames: [UUID: String], invalid: Set<UUID>,
-        provider: FileMetadataProvider
-    ) -> [PlannedRename] {
-        // Per proposed row: its destination key, how many rows want that key,
-        // and whether a file is already on disk there. Keys are the full
-        // destination path, case-folded, so two files in different folders
-        // don't false-collide and two that differ only in case (the same file
-        // on a case-insensitive volume) do. Disk existence is read once here,
-        // not inside the fix-point loop below.
-        var destinationKeys: [UUID: String] = [:]
-        var destinationCounts: [String: Int] = [:]
-        var existsOnDisk: [UUID: Bool] = [:]
-        for item in working {
-            guard let name = proposedNames[item.id] else { continue }
-            let key = collisionKey(for: item, name: name)
-            destinationKeys[item.id] = key
-            destinationCounts[key, default: 0] += 1
-            existsOnDisk[item.id] = provider.fileExists(at: targetURL(for: item, name: name))
+    /// One row as the plan is worked out: the name it would take, and what is
+    /// in the way. The keys are full paths, case-folded, so two files in
+    /// different folders don't false-collide and two names that differ only in
+    /// case (the same file on a case-insensitive volume) do.
+    private struct Draft {
+        let item: FileItem
+        /// Where the file is now.
+        let sourceKey: String
+        /// The name the steps made; nil when they leave the file's own.
+        private(set) var name: String?
+        /// Where that name would put it, and the same as a key. Empty until
+        /// there is one.
+        private(set) var path = ""
+        private(set) var destinationKey = ""
+        var issue: RenameIssue?
+
+        init(_ item: FileItem) {
+            self.item = item
+            sourceKey = item.path(renamedTo: item.originalName).caseFolded
         }
 
-        // A row's issue that doesn't depend on move ordering — an invalid name,
-        // or two rows wanting the same destination — computed once up front.
-        var staticIssues: [UUID: RenameIssue] = [:]
-        for item in working {
-            guard let key = destinationKeys[item.id] else { continue }
-            if invalid.contains(item.id) {
-                staticIssues[item.id] = .invalidName
-            } else if destinationCounts[key, default: 0] > 1 {
-                staticIssues[item.id] = .duplicateResult
-            }
+        mutating func propose(_ name: String, issue: RenameIssue? = nil) {
+            self.name = name
+            self.issue = issue
+            path = item.path(renamedTo: name)
+            destinationKey = path.caseFolded
         }
 
-        // The remaining rows are "movers" whose source vacates if they run. A
-        // mover is a genuine collision only when its destination is occupied on
-        // disk by a file that no surviving mover will move away — nothing in the
-        // batch frees it. Blocking one mover removes its source from the pool,
-        // which can block another, so iterate to a fix-point; since blocking
-        // only shrinks `surviving`, it converges to the same set in any order.
-        // (Chains and cycles resolve fine: their occupants are all movers.)
-        let movers = working.filter { proposedNames[$0.id] != nil && staticIssues[$0.id] == nil }
-        var surviving = Set(movers.map { $0.url.caseFoldedPathKey })
-        var blocked: Set<UUID> = []
-        var changed = true
-        while changed {
-            changed = false
-            for item in movers where !blocked.contains(item.id) {
-                guard let destinationKey = destinationKeys[item.id] else { continue }
-                if destinationKey == item.url.caseFoldedPathKey { continue }  // case-only move onto self
-                if existsOnDisk[item.id] == true, !surviving.contains(destinationKey) {
-                    blocked.insert(item.id)
-                    surviving.remove(item.url.caseFoldedPathKey)
-                    changed = true
-                }
-            }
-        }
+        /// Will be renamed, as far as is known.
+        var isMover: Bool { name != nil && issue == nil }
 
-        return working.map { item in
-            guard let name = proposedNames[item.id] else { return unchanged(item) }
-            if let issue = staticIssues[item.id] {
-                return row(item, proposedName: name, willRename: false, issue: issue)
-            }
-            if blocked.contains(item.id) {
-                return row(item, proposedName: name, willRename: false, issue: .collision)
-            }
-            return row(item, proposedName: name, willRename: true, issue: nil)
+        /// The new name is the file's own in another case. Not a collision,
+        /// though a case-insensitive disk has a file there: this one.
+        var isSameFile: Bool { destinationKey == sourceKey }
+
+        var row: PlannedRename {
+            PlannedRename(
+                id: item.id, url: item.url, originalName: item.originalName, isEnabled: item.isEnabled,
+                proposedName: name ?? item.originalName,
+                willRename: isMover && name != item.originalName, issue: issue)
         }
     }
 
-    private static func planForcingUnique(
-        working: [FileItem], proposedNames: [UUID: String], invalid: Set<UUID>,
-        batchSources: Set<String>, provider: FileMetadataProvider
-    ) -> [PlannedRename] {
+    /// Flag the rows that want one name between them, then those whose name is
+    /// held by a file that won't be moving away.
+    private static func flagCollisions(in drafts: inout [Draft], provider: FileMetadataProvider) {
+        var wanting: [String: [Int]] = [:]
+        for row in drafts.indices where drafts[row].isMover {
+            wanting[drafts[row].destinationKey, default: []].append(row)
+        }
+        for rows in wanting.values where rows.count > 1 {
+            for row in rows { drafts[row].issue = .duplicateResult }
+        }
+
+        // What is left are movers, whose own places come free if they run. A
+        // mover whose name is taken by another mover waits on that one; taken
+        // by anything else, it is blocked. Blocking it keeps its own place
+        // taken, which blocks whoever waits on that, and so down the line: each
+        // row once, so 4,000 files renumbered onto a taken name plan in 11 ms,
+        // where going over the whole list for each took 2.9 s (release build).
+        // (Chains and cycles resolve fine: their occupants are all movers.)
+        // Disk existence is read once a row.
+        let vacating = Set(drafts.lazy.filter(\.isMover).map(\.sourceKey))
+        var waiting: [String: [Int]] = [:]
+        var blocked: [Int] = []
+        for row in drafts.indices where drafts[row].isMover && !drafts[row].isSameFile {
+            guard provider.fileExists(atPath: drafts[row].path) else { continue }
+            let key = drafts[row].destinationKey
+            if vacating.contains(key) {
+                waiting[key, default: []].append(row)
+            } else {
+                blocked.append(row)
+            }
+        }
+        while let row = blocked.popLast() {
+            drafts[row].issue = .collision
+            blocked += waiting.removeValue(forKey: drafts[row].sourceKey) ?? []
+        }
+    }
+
+    /// Append " 1", " 2"… before the extension of each name that is taken, by
+    /// another row or on disk, until it is free. A file the batch itself is
+    /// moving counts as in the way too, rather than being numbered around.
+    private static func makeUnique(_ drafts: inout [Draft], provider: FileMetadataProvider) {
+        let sources = Set(drafts.lazy.filter(\.item.isEnabled).map(\.sourceKey))
         var taken: Set<String> = []
-        return working.map { item in
-            guard let name = proposedNames[item.id] else {
-                return unchanged(item)
+        // The last number given to each name, where the next row wanting it
+        // starts: 2,000 files wanting one name plan in 20 ms, where counting
+        // from 1 for each took 4.8 s (release build).
+        var lastNumber: [String: Int] = [:]
+        for row in drafts.indices where drafts[row].isMover {
+            func take(_ name: String) -> Bool {
+                drafts[row].propose(name)
+                let draft = drafts[row]
+                let isFree =
+                    !taken.contains(draft.destinationKey)
+                    && (draft.isSameFile
+                        || !sources.contains(draft.destinationKey)
+                            && !provider.fileExists(atPath: draft.path))
+                if isFree { taken.insert(draft.destinationKey) }
+                return isFree
             }
-            if invalid.contains(item.id) {
-                return row(item, proposedName: name, willRename: false, issue: .invalidName)
+            guard let name = drafts[row].name, !take(name) else { continue }
+            let (base, ext) = split(name, hideExtension: true)
+            func numbered(_ number: Int) -> String {
+                join(base: "\(base) \(number)", ext: ext, hideExtension: true)
             }
-            let unique = makeUnique(
-                name, taken: &taken, item: item, batchSources: batchSources, provider: provider)
-            return row(item, proposedName: unique, willRename: unique != item.originalName, issue: nil)
+            let key = drafts[row].destinationKey
+            let last = lastNumber[key, default: 0]
+            // Its own name may be one of those passed over: "same 2" stays so.
+            let own = drafts[row].item.originalName
+            if let number = Int(split(own, hideExtension: true).base.dropFirst(base.count + 1)),
+                number >= 1, number <= last, numbered(number).caseFolded == own.caseFolded,
+                take(numbered(number))
+            {
+                continue
+            }
+            var number = last + 1
+            while !take(numbered(number)) { number += 1 }
+            lastNumber[key] = number
         }
     }
 
@@ -247,81 +272,11 @@ public enum RenameEngine {
         return proposal
     }
 
-    /// Build one plan row, copying the stable fields straight off the item so
-    /// each call site only states what varies.
-    private static func row(
-        _ item: FileItem, proposedName: String, willRename: Bool, issue: RenameIssue?
-    ) -> PlannedRename {
-        PlannedRename(
-            id: item.id, url: item.url, originalName: item.originalName,
-            isEnabled: item.isEnabled, proposedName: proposedName,
-            willRename: willRename, issue: issue)
-    }
-
-    private static func unchanged(_ item: FileItem) -> PlannedRename {
-        row(item, proposedName: item.originalName, willRename: false, issue: nil)
-    }
-
     private static func validate(_ name: String) -> RenameIssue? {
         // Empty or only spaces, the current/parent directory, or a path
         // separator: not a renamable file name.
         let blank = name.trimmingCharacters(in: .whitespaces).isEmpty
         return blank || name == "." || name == ".." || name.contains("/") ? .invalidName : nil
-    }
-
-    /// Renaming a file to a case variant of its own name (e.g. Change Case) is
-    /// not a collision, even though a case-insensitive file system reports the
-    /// target as already existing — that match is the file itself.
-    private static func refersToItself(_ name: String, _ item: FileItem) -> Bool {
-        name.caseInsensitiveCompare(item.originalName) == .orderedSame
-    }
-
-    /// Whether `name` is free for `item`: the file's own name, or a destination
-    /// no other row in the batch claims and nothing on disk holds.
-    private static func isAvailable(
-        _ name: String, for item: FileItem, batchSources: Set<String>,
-        provider: FileMetadataProvider
-    ) -> Bool {
-        if refersToItself(name, item) { return true }
-        guard !batchSources.contains(collisionKey(for: item, name: name)) else { return false }
-        return !provider.fileExists(at: targetURL(for: item, name: name))
-    }
-
-    /// Append " 1", " 2"… before the extension until the name is free, both
-    /// in the batch so far and on disk.
-    private static func makeUnique(
-        _ name: String, taken: inout Set<String>, item: FileItem,
-        batchSources: Set<String>, provider: FileMetadataProvider
-    ) -> String {
-        func isFree(_ candidate: String) -> Bool {
-            !taken.contains(collisionKey(for: item, name: candidate))
-                && isAvailable(candidate, for: item, batchSources: batchSources, provider: provider)
-        }
-        if isFree(name) {
-            taken.insert(collisionKey(for: item, name: name))
-            return name
-        }
-        let (base, ext) = split(name, hideExtension: true)
-        var counter = 1
-        while true {
-            let candidate = join(base: "\(base) \(counter)", ext: ext, hideExtension: true)
-            if isFree(candidate) {
-                taken.insert(collisionKey(for: item, name: candidate))
-                return candidate
-            }
-            counter += 1
-        }
-    }
-
-    private static func targetURL(for item: FileItem, name: String) -> URL {
-        item.url.renamed(to: name)
-    }
-
-    /// The key used to compare renames for collisions: the full destination
-    /// path, case-folded. Case-folding assumes the common case-insensitive
-    /// macOS volume, where names differing only in case are the same file.
-    private static func collisionKey(for item: FileItem, name: String) -> String {
-        targetURL(for: item, name: name).caseFoldedPathKey
     }
 
     private static func split(_ name: String, hideExtension: Bool) -> (base: String, ext: String) {

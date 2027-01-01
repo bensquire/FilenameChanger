@@ -4,17 +4,34 @@ import Foundation
 /// plan can refer to the same row even as the name or position changes.
 public struct FileItem: Identifiable, Hashable, Sendable {
     public let id: UUID
-    public var url: URL
+    public var url: URL {
+        didSet { (folder, originalName) = Self.parts(of: url) }
+    }
     /// The left-edge checkbox: an unchecked row is skipped by the rename.
     public var isEnabled: Bool
+
+    /// The path of the folder the file is in, and its name there. Kept, not
+    /// taken from the URL each time: the plan needs both for every row on every
+    /// keystroke, and a URL works them out afresh when asked.
+    public private(set) var folder: String
+    public private(set) var originalName: String
 
     public init(url: URL, isEnabled: Bool = true, id: UUID = UUID()) {
         self.id = id
         self.url = url
         self.isEnabled = isEnabled
+        (folder, originalName) = Self.parts(of: url)
     }
 
-    public var originalName: String { url.lastPathComponent }
+    private static func parts(of url: URL) -> (folder: String, name: String) {
+        (url.deletingLastPathComponent().filePath, url.lastPathComponent)
+    }
+
+    /// The file's path when it is called `name`: where `URL.renamed(to:)`
+    /// would put it, without building a URL.
+    func path(renamedTo name: String) -> String {
+        folder == "/" ? "/" + name : folder + "/" + name
+    }
 }
 
 /// The three cross-cutting switches from the original's Options menu.
@@ -91,9 +108,10 @@ public struct DocumentSummary: Sendable, Equatable {
 /// a fake. See `SystemFileMetadataProvider`.
 public protocol FileMetadataProvider: Sendable {
     func metadata(for url: URL) -> FileMetadata
-    /// True when a file already exists at `url` (used to flag collisions with
-    /// files outside the batch).
-    func fileExists(at url: URL) -> Bool
+    /// True when a file already exists at `path` (used to flag collisions with
+    /// files outside the batch). A path, not a URL: it is asked for every row
+    /// on every keystroke.
+    func fileExists(atPath path: String) -> Bool
 }
 
 /// Why a row cannot be renamed — the original's "grey rows". An `Error` too, for
@@ -150,7 +168,7 @@ extension URL {
     /// the same key are the same file. This is the single collision rule the
     /// `RenameEngine` (what counts as a clash) and the `RenameSequencer` (what
     /// counts as occupied) both rely on, so they can never drift apart.
-    var caseFoldedPathKey: String { filePath.lowercased() }
+    var caseFoldedPathKey: String { filePath.caseFolded }
 
     /// The decoded file-system path, without the trailing "/" a directory URL
     /// carries: a package found by a folder walk ("Foo.app/") and a rename
@@ -172,5 +190,14 @@ extension URL {
     /// /documentation/foundation/url/appending(path:directoryhint:)
     public func renamed(to name: String) -> URL {
         deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
+    }
+}
+
+extension String {
+    /// The same for every spelling of a name the disk takes as one file. Case
+    /// folding, not lower case: APFS has "straße" and "STRASSE", or "σας" and
+    /// "ΣΑΣ", as one name. Plain ASCII, where the two agree, takes the quicker.
+    var caseFolded: String {
+        utf8.allSatisfy { $0 < 0x80 } ? lowercased() : folding(options: .caseInsensitive, locale: nil)
     }
 }
