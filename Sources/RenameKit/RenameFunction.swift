@@ -500,6 +500,9 @@ public enum RenameFunction: Sendable, Equatable, Codable {
 
     // MARK: - Remove / Insert
 
+    /// Longer than any file name (`RenameEngine` flags it), so padding stops here.
+    private static let longestPadding = 1_000
+
     private func removeCharacters(from base: String, mode: RemoveMode) -> String? {
         let chars = Array(base)
         switch mode {
@@ -535,8 +538,10 @@ public enum RenameFunction: Sendable, Equatable, Codable {
         if let target = padToLength, !insertion.isEmpty {
             // Pad: repeat the text at the insertion point until the name is
             // `target` characters — "7" with "0" at index 0 to 3 is "007". A
-            // name already that long is skipped, as the original does.
-            let needed = target - chars.count
+            // name already that long is skipped, as the original does. Past
+            // what any name can hold, more padding changes nothing but the
+            // time: 10,000,000 took 0.6 s for one file, on every keystroke.
+            let needed = min(target, Self.longestPadding) - chars.count
             guard needed > 0 else { return nil }
             let unit = insertion
             insertion = (0..<needed).map { unit[$0 % unit.count] }
@@ -547,10 +552,16 @@ public enum RenameFunction: Sendable, Equatable, Codable {
 
     // MARK: - Sequence / Date
 
-    private func sequenceName(base: String, config: SequenceConfig, index: Int) -> String {
-        let number = config.start + index
-        let digits = max(1, min(6, config.digits))
-        let padded = String(format: "%0\(digits)d", number)
+    private func sequenceName(base: String, config: SequenceConfig, index: Int) -> String? {
+        // A number too big to count on from skips the row, as an index past the
+        // end of a name does.
+        let (number, isTooBig) = config.start.addingReportingOverflow(index)
+        guard !isTooBig else { return nil }
+        // Not `%03d`, which is for 32-bit numbers: 20261027001 came out as
+        // -1213809479.
+        let digits = String(number.magnitude)
+        let zeros = String(repeating: "0", count: max(0, min(6, config.digits) - digits.count))
+        let padded = (number < 0 ? "-" : "") + zeros + digits
         let token =
             config.namePosition == .before ? config.name + padded : padded + config.name
         switch config.placement {

@@ -113,4 +113,29 @@ struct SequenceTests {
         #expect(plan.map(\.originalName) == ["b.jpg", "a.jpg"])
         #expect(plan.map(\.proposedName) == ["1.jpg", "2.jpg"])
     }
+
+    @Test(
+        "a number keeps every digit it was given, padded when it is short",
+        arguments: [
+            (start: 20_261_027_001, digits: 6, name: "20261027001.jpg"),
+            (start: 3_000_000_000, digits: 3, name: "3000000000.jpg"),
+            (start: 1_234, digits: 6, name: "001234.jpg"),
+            (start: 0, digits: 1, name: "0.jpg"),
+        ])
+    func largeStart(start: Int, digits: Int, name: String) {
+        let config = SequenceConfig(placement: .replaceAll, digits: digits, start: start)
+        #expect(proposedName("photo.jpg", .sequence(config), options: hidden) == name)
+    }
+
+    @Test("numbers that run out leave the rest of the files as they are")
+    func startAtTheLimit() {
+        // Arrange: the largest number there is, so the second file has none.
+        let config = SequenceConfig(placement: .replaceAll, start: .max)
+        // Act
+        let plan = RenameEngine.plan(
+            items: items(["a.jpg", "b.jpg"]), function: .sequence(config), options: hidden,
+            provider: FakeMetadataProvider())
+        // Assert
+        #expect(plan.map(\.willRename) == [true, false])
+    }
 }
