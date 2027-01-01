@@ -108,7 +108,7 @@ public final class AppModel {
     ) -> FileMetadataProvider {
         guard functions.contains(where: \.readsDocument) else { return provider }
         return SummarizedMetadataProvider(
-            base: provider, documents: documents(), readsFiles: functions.contains(where: \.readsFileDates))
+            base: provider, documents: documents())
     }
 
     /// Read every file Smart Name hasn't yet — only while a step is Smart
@@ -128,7 +128,7 @@ public final class AppModel {
     /// What Smart Name's details sheet starts from for a row: what was read,
     /// and the date a read falls back to, the file's own.
     public func documentDetails(for item: FileItem) -> (summary: DocumentSummary?, fileDate: Date?) {
-        (analysis.summaries[item.id], provider.metadata(for: item.url).creationDate)
+        (analysis.summaries[item.id], provider.metadata(for: item.url, reading: .fileDates).creationDate)
     }
 
     // MARK: - Steps
@@ -442,10 +442,10 @@ public final class AppModel {
 private struct SummarizedMetadataProvider: FileMetadataProvider {
     let base: FileMetadataProvider
     let documents: [URL: DocumentSummary]
-    let readsFiles: Bool
 
-    func metadata(for url: URL) -> FileMetadata {
-        var metadata = readsFiles ? base.metadata(for: url) : FileMetadata()
+    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
+        let fromFile = fields.subtracting(.document)
+        var metadata = fromFile.isEmpty ? FileMetadata() : base.metadata(for: url, reading: fromFile)
         metadata.document = documents[url]
         return metadata
     }

@@ -31,14 +31,14 @@ public enum RenameEngine {
         allowance: MatchingAllowance = MatchingAllowance()
     ) -> [PlannedRename] {
         // Metadata is a disk + ImageIO read per file, and the plan reruns on
-        // every keystroke: read only when a step uses it, and once per file,
+        // every keystroke: read only what a step uses, and once per file,
         // shared by a Sequence's sort and the names.
-        let readsMetadata = steps.contains(where: \.readsMetadata)
+        let fields = steps.reduce(into: MetadataFields()) { $0.formUnion($1.metadataFields) }
         var metadataCache: [UUID: FileMetadata] = [:]
         func metadata(for item: FileItem) -> FileMetadata {
-            guard readsMetadata else { return FileMetadata() }
+            guard !fields.isEmpty else { return FileMetadata() }
             if let cached = metadataCache[item.id] { return cached }
-            let read = provider.metadata(for: item.url)
+            let read = provider.metadata(for: item.url, reading: fields)
             metadataCache[item.id] = read
             return read
         }

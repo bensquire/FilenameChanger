@@ -404,7 +404,7 @@ private final class CountingProvider: FileMetadataProvider, @unchecked Sendable 
     var calls = 0
     var existsCalls = 0
 
-    func metadata(for url: URL) -> FileMetadata {
+    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
         calls += 1
         return FileMetadata()
     }

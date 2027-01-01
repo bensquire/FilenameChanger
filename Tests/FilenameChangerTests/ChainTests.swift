@@ -121,7 +121,7 @@ struct ChainTests {
 private final class CountingProvider: FileMetadataProvider, @unchecked Sendable {
     private(set) var reads: [String: Int] = [:]
 
-    func metadata(for url: URL) -> FileMetadata {
+    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
         reads[url.lastPathComponent, default: 0] += 1
         return FileMetadata(creationDate: Date(timeIntervalSince1970: 0))
     }
