@@ -117,20 +117,6 @@ struct ChainTests {
     }
 }
 
-/// Counts metadata reads per file name, to show the plan reads each once.
-private final class CountingProvider: FileMetadataProvider, @unchecked Sendable {
-    private(set) var reads: [String: Int] = [:]
-
-    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
-        reads[url.lastPathComponent, default: 0] += 1
-        return FileMetadata(creationDate: Date(timeIntervalSince1970: 0))
-    }
-
-    func fileExists(atPath path: String) -> Bool { false }
-
-    func isFolder(atPath path: String) -> Bool { false }
-}
-
 @MainActor
 @Suite("Chains in the app: adding, moving and saving steps")
 struct ChainModelTests {

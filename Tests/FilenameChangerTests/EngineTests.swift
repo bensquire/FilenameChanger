@@ -389,30 +389,11 @@ struct EngineTests {
         _ = RenameEngine.plan(
             items: files, function: .date(DateConfig(source: .custom(Date()))),
             options: RenameOptions(), provider: provider)
-        #expect(provider.calls == 0)
+        #expect(provider.reads.isEmpty)
 
         _ = RenameEngine.plan(
             items: files, function: .date(DateConfig(source: .fileCreated)),
             options: RenameOptions(), provider: provider)
-        #expect(provider.calls == 2)
+        #expect(provider.reads == ["a.jpg": 1, "b.jpg": 1])
     }
-}
-
-/// Counts reads of the disk. The engine calls it synchronously on the test's
-/// own thread, so the unsynchronised counters are safe here.
-private final class CountingProvider: FileMetadataProvider, @unchecked Sendable {
-    var calls = 0
-    var existsCalls = 0
-
-    func metadata(for url: URL, reading fields: MetadataFields) -> FileMetadata {
-        calls += 1
-        return FileMetadata()
-    }
-
-    func fileExists(atPath path: String) -> Bool {
-        existsCalls += 1
-        return false
-    }
-
-    func isFolder(atPath path: String) -> Bool { false }
 }

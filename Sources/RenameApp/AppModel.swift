@@ -83,12 +83,41 @@ public final class AppModel {
     /// files itself, which would scramble the order behind the sorted view.
     public var allowsManualOrder: Bool { !steps.contains { $0.function.reordersItems } }
 
-    /// The live plan, recomputed from the current files, function and options.
+    /// The live plan for the current files, steps and options. Kept until one
+    /// of them changes: the window asks for it on every render, and selecting a
+    /// row or opening a sheet planned all over again (120 ms for 10,000 files,
+    /// release build). The disk can change with nothing here to say so, so it
+    /// is looked at afresh when the app comes forward and before a rename.
     public var plan: [PlannedRename] {
-        let functions = functions
-        return RenameEngine.plan(
-            items: items, steps: functions, options: options,
-            provider: planProvider(for: functions, documents: windowDocuments))
+        let inputs = PlanInputs(
+            items: items, functions: functions, options: options,
+            summaries: readsDocuments ? analysis.summaries : [:], looksAtDisk: looksAtDisk)
+        if let latestPlan, latestPlan.inputs == inputs { return latestPlan.plan }
+        let plan = RenameEngine.plan(
+            items: items, steps: inputs.functions, options: options,
+            provider: planProvider(for: inputs.functions, documents: windowDocuments))
+        latestPlan = (inputs, plan)
+        return plan
+    }
+
+    /// Everything the plan depends on. Comparing two is quick: lists that
+    /// haven't been touched share their storage, which is looked at first.
+    private struct PlanInputs: Equatable {
+        let items: [FileItem]
+        let functions: [RenameFunction]
+        let options: RenameOptions
+        let summaries: [FileItem.ID: DocumentSummary]
+        let looksAtDisk: Int
+    }
+
+    @ObservationIgnored private var latestPlan: (inputs: PlanInputs, plan: [PlannedRename])?
+    /// How many times the plan has had to forget what it saw on disk.
+    private var looksAtDisk = 0
+
+    /// Have the plan look at the disk again, for files that have come, gone or
+    /// changed since.
+    public func planAfresh() {
+        looksAtDisk += 1
     }
 
     /// What Smart Name found for the window's files, keyed by where each is now.
@@ -225,6 +254,7 @@ public final class AppModel {
     /// (shifts, swaps, rotations) run safely, and it is all-or-nothing — any
     /// failure rolls the whole batch back — so a file is never stranded.
     public func performRename(undoManager: UndoManager?) {
+        planAfresh()
         renameFailures = commit(RenameEngine.actionableRenames(plan), undoManager: undoManager).failures
     }
 
@@ -351,6 +381,7 @@ public final class AppModel {
     ) -> FileMover.Outcome {
         let outcome = mover.run(steps)
         updateItemURLs(outcome.moves)
+        planAfresh()  // also after a failure, for what was in the way
         if outcome.failures.isEmpty, !outcome.applied.isEmpty {
             registerUndo(outcome.inverse, with: undoManager, actionName: actionName)
         }
