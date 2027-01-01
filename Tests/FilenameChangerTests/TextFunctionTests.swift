@@ -74,6 +74,23 @@ struct TextFunctionTests {
                 == nil)
     }
 
+    @Test(
+        "an accented letter is found whether the file's name holds it as one character or two",
+        arguments: [
+            RenameFunction.regex(pattern: "é m", template: "e-m"),
+            .wildcard(find: "caf? menu", with: "cafe-menu"),
+            .wildcard(find: "é ", with: "e-"), .replaceAll(find: "é ", with: "e-"),
+        ])
+    func accentsMatchEitherWay(function: RenameFunction) {
+        #expect(proposedName("caf\u{E9} menu.txt", function) == "cafe-menu.txt")
+        #expect(proposedName("cafe\u{301} menu.txt", function) == "cafe-menu.txt")
+    }
+
+    @Test("wildcard question mark takes an emoji made of several whole")
+    func wildcardQuestionMarkTakesEmoji() {
+        #expect(proposedName("a👨‍👩‍👧b.txt", .wildcard(find: "a?b", with: "x")) == "x.txt")
+    }
+
     @Test("regex rearranges with $1 back-references")
     func regexBackReferences() {
         // Arrange: pull the number out and put it first.
