@@ -429,7 +429,9 @@ public final class AppModel {
         let trail = MoveTrail(moves)
         for index in items.indices {
             let location = trail.location(of: items[index].url)
-            if location != items[index].url { items[index].url = location }
+            guard location != items[index].url else { continue }
+            items[index].url = location
+            analysis.follow(items[index].id, to: location)
         }
     }
 

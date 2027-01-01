@@ -23,7 +23,9 @@ public final class DocumentAnalysis {
 
     private let summarizer: DocumentSummarizer
     /// Waiting to be read, oldest first.
-    private var queue: [(id: FileItem.ID, url: URL)] = []
+    private var queue: [FileItem.ID] = []
+    /// Where each row being read, or waiting to be, is now.
+    private var locations: [FileItem.ID: URL] = [:]
     private var worker: Task<Void, Never>?
 
     public init(summarizer: DocumentSummarizer) {
@@ -46,24 +48,32 @@ public final class DocumentAnalysis {
         guard availability == .available else { return }
         for item in items where summaries[item.id] == nil && status[item.id] == nil {
             status[item.id] = .pending
-            queue.append((item.id, item.url))
+            locations[item.id] = item.url
+            queue.append(item.id)
         }
         guard worker == nil, !queue.isEmpty else { return }
         worker = Task { await drain() }
     }
 
+    /// A rename has moved the file of row `id`, which may not have been read yet.
+    public func follow(_ id: FileItem.ID, to url: URL) {
+        if locations[id] != nil { locations[id] = url }
+    }
+
     /// Put what the person says a document is in place of what was read — or
     /// of a read that failed, or one not yet done, which is then not read.
     public func correct(_ id: FileItem.ID, to summary: DocumentSummary) {
-        queue.removeAll { $0.id == id }
+        queue.removeAll { $0 == id }
+        locations[id] = nil
         summaries[id] = summary
         status[id] = nil
     }
 
     /// Drop what was found for these rows, and stop waiting to read them.
     public func forget(_ ids: Set<FileItem.ID>) {
-        queue.removeAll { ids.contains($0.id) }
+        queue.removeAll { ids.contains($0) }
         for id in ids {
+            locations[id] = nil
             summaries[id] = nil
             status[id] = nil
         }
@@ -73,6 +83,7 @@ public final class DocumentAnalysis {
         worker?.cancel()
         worker = nil
         queue.removeAll()
+        locations.removeAll()
         summaries.removeAll()
         status.removeAll()
     }
@@ -91,17 +102,27 @@ public final class DocumentAnalysis {
         defer { upcoming?.text.cancel() }  // stopped early: drop the look-ahead
         while let current = upcoming, !Task.isCancelled {
             upcoming = takeNext()
+            var place = current.url
             let result: Result<DocumentSummary, Error>
             do {
                 let text = try await current.text.value
                 // Removed while its text was being got: don't spend the model on it.
                 guard status[current.id] == .pending else { continue }
-                result = .success(try await summarizer.summarize(text, of: current.url))
+                place = locations[current.id] ?? place
+                result = .success(try await summarizer.summarize(text, of: place))
             } catch {
                 result = .failure(error)
             }
             // Forgotten (removed, or the list cleared) while it was being read.
             guard !Task.isCancelled, status[current.id] == .pending else { continue }
+            // Renamed from under the reader, which then found no file there, or
+            // none to take a date from: read it again where it is now.
+            if locations[current.id] != place, (try? result.get())?.date == nil {
+                queue.insert(current.id, at: 0)
+                if upcoming == nil { upcoming = takeNext() }
+                continue
+            }
+            locations[current.id] = nil
             switch result {
             case let .success(summary):
                 summaries[current.id] = summary
@@ -115,9 +136,12 @@ public final class DocumentAnalysis {
 
     /// The next row off the queue, with its text already being got.
     private func takeNext() -> (id: FileItem.ID, url: URL, text: Task<String, Error>)? {
-        guard !queue.isEmpty else { return nil }
-        let next = queue.removeFirst()
-        let summarizer = summarizer
-        return (next.id, next.url, Task { try await summarizer.extractText(from: next.url) })
+        while !queue.isEmpty {
+            let id = queue.removeFirst()
+            guard let url = locations[id] else { continue }
+            let summarizer = summarizer
+            return (id, url, Task { try await summarizer.extractText(from: url) })
+        }
+        return nil
     }
 }
