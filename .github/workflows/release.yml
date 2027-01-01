@@ -153,7 +153,7 @@ jobs:
             echo "### Install"
             echo "1. Download the DMG below"
             echo "2. Open it and drag FilenameChanger into Applications"
-            echo "3. Launch — first launch is silent (notarized by Apple)"
+            echo "3. Launch it. The first time, macOS says it came from the internet and asks if you want to open it: click Open. Apple has notarized it."
           } > release_notes.md
 
       - name: Publish GitHub Release
